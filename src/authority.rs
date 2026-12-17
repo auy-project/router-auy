@@ -79,6 +79,17 @@ impl CsrfConfig {
         self.cookie
     }
 
+    /// Sobrescreve os nomes de cookie e header.
+    ///
+    /// Existe para o composition root alinhar o que o formulário SSR emite com o
+    /// que o adaptador valida; o prefixo `__Host-` continua obrigatório.
+    #[must_use]
+    pub const fn with_names(mut self, cookie: &'static str, header: &'static str) -> Self {
+        self.cookie = cookie;
+        self.header = header;
+        self
+    }
+
     /// Nome do header CSRF.
     #[must_use]
     pub const fn header_name(&self) -> &'static str {
@@ -125,6 +136,21 @@ impl CsrfConfig {
         if !self.session_cookie.starts_with("__Host-") {
             return Err(RouteError::UnsafeManifest {
                 reason: "cookie de sessão CSRF exige __Host-",
+            });
+        }
+        if !self.cookie.starts_with("__Host-") {
+            return Err(RouteError::UnsafeManifest {
+                reason: "cookie CSRF exige __Host-",
+            });
+        }
+        if self.header.is_empty()
+            || !self
+                .header
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err(RouteError::UnsafeManifest {
+                reason: "header CSRF precisa ser token minúsculo",
             });
         }
         Ok(())
@@ -242,6 +268,10 @@ impl TrustedProxies {
 }
 
 /// IP do cliente: peer, ou caminhada à direita na cadeia confiável.
+///
+/// Percorre `X-Forwarded-For` da direita para a esquerda sem alocar: o hop mais à
+/// direita é o vizinho mais próximo, e só um hop de proxy confiável autoriza
+/// olhar o anterior. Valor não parseável encerra a caminhada no IP já provado.
 #[must_use]
 pub fn client_ip(
     peer: Option<SocketAddr>,
@@ -252,24 +282,69 @@ pub fn client_ip(
     if !trusted.contains(current) {
         return Some(current);
     }
-    let mut chain: Vec<Option<IpAddr>> = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .map(|value| value.trim().parse::<IpAddr>().ok())
-        .collect();
-    chain.reverse();
-    for hop in chain {
-        let Some(hop) = hop else {
-            break;
+    for value in headers.get_all("x-forwarded-for").iter().rev() {
+        let Ok(text) = value.to_str() else {
+            return Some(current);
         };
-        if !trusted.contains(current) {
-            break;
+        for hop in text.rsplit(',').map(str::trim) {
+            if !trusted.contains(current) {
+                return Some(current);
+            }
+            let Ok(hop) = hop.parse::<IpAddr>() else {
+                return Some(current);
+            };
+            current = hop;
         }
-        current = hop;
     }
     Some(current)
+}
+
+/// Pedido de decisão sobre um efeito consequente.
+///
+/// Carrega o que o adaptador sabe: operação, método, path, IP derivado e o id de
+/// confirmação apresentado pelo chamador. Não carrega o corpo nem a identidade:
+/// o ledger consulta o que precisar por conta própria.
+pub struct EffectRequest<'a> {
+    /// Operação dona do efeito.
+    pub operation: OperationId,
+    /// Método HTTP.
+    pub method: &'a Method,
+    /// Path da requisição.
+    pub path: &'a str,
+    /// IP derivado da cadeia confiável.
+    pub client_ip: Option<IpAddr>,
+    /// Id de confirmação apresentado, quando houver.
+    pub confirmation: Option<&'a str>,
+}
+
+/// Decisão do ledger sobre um efeito consequente.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EffectDecision {
+    /// Efeito liberado para este pedido.
+    Confirmed,
+    /// Falta confirmação humana: o diff nomeado volta para o chamador.
+    Pending {
+        /// Id que o humano deve confirmar.
+        id: String,
+        /// Diff nomeado, já redigido pelo ledger.
+        diff: String,
+    },
+    /// Efeito negado.
+    Denied,
+}
+
+/// Porta do ledger de confirmação.
+///
+/// O adaptador só chama; quem concede é o ledger do root, nunca o agente que
+/// propôs o efeito. Retomada idempotente e vínculo com a identidade são
+/// responsabilidade da implementação.
+pub trait ConfirmationLedger: Send + Sync {
+    /// Decide o pedido.
+    ///
+    /// # Errors
+    ///
+    /// Devolve erro estruturado quando o ledger não consegue decidir.
+    fn decide(&self, request: &EffectRequest<'_>) -> Result<EffectDecision, RouteError>;
 }
 
 /// Política de rate limit declarada.
@@ -328,6 +403,22 @@ mod tests {
     }
 
     #[test]
+    fn csrf_names_are_configurable_but_prefixed() {
+        let config = CsrfConfig::new(
+            b"0123456789abcdef0123456789abcdef".to_vec(),
+            "__Host-session",
+        )
+        .with_names("__Host-form-token", "x-form-token");
+        assert!(config.validate_config().is_ok());
+        let bad = CsrfConfig::new(
+            b"0123456789abcdef0123456789abcdef".to_vec(),
+            "__Host-session",
+        )
+        .with_names("csrf", "x-csrf");
+        assert!(bad.validate_config().is_err());
+    }
+
+    #[test]
     fn csrf_validation_rejects_missing_token() {
         let config = CsrfConfig::new(b"secret".to_vec(), "__Host-session");
         let mut headers = HeaderMap::new();
@@ -377,4 +468,15 @@ mod tests {
         assert!(!policy.allows(IpAddr::V4(Ipv4Addr::new(10, 1, 0, 1))));
         assert!(!policy.allows(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1))));
     }
+}
+
+#[cfg(all(test, feature = "axum-adapter"))]
+#[allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "teste incluído fora do test target"
+)]
+mod integration {
+    //! Prova de ponta a ponta: origem e CSRF são checados antes do handler.
+    include!("authority.test.rs");
 }

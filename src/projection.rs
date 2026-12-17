@@ -74,6 +74,11 @@ impl AgentEvent {
     }
 }
 
+/// Se o path tem captura (`{nome}` ou `*resto`).
+fn is_parameterized(path: &str) -> bool {
+    path.contains('{') || path.contains('*')
+}
+
 /// Superfície de IA derivada de um registry.
 #[derive(Clone, Debug, Default)]
 pub struct Surface {
@@ -118,13 +123,20 @@ impl Surface {
     }
 
     /// Um formulário `WebMCP` por tool, na mesma ordem.
+    ///
+    /// Operação com captura no path não vira formulário: `action="{id}"` não é
+    /// URL, e emitir um formulário que não navega seria esconder o endpoint. Ela
+    /// continua na lista de tools, que é a projeção que aceita parâmetro.
     pub fn webmcp_forms(&self) -> impl Iterator<Item = WebMcpForm<'_>> {
-        self.tools.iter().map(|tool| WebMcpForm {
-            action: tool.path,
-            method: &tool.method,
-            name: tool.operation,
-            description: &tool.description,
-        })
+        self.tools
+            .iter()
+            .filter(|tool| !is_parameterized(tool.path))
+            .map(|tool| WebMcpForm {
+                action: tool.path,
+                method: &tool.method,
+                name: tool.operation,
+                description: &tool.description,
+            })
     }
 
     /// Eventos de proposta para cada tool, na ordem canônica.
@@ -289,6 +301,44 @@ mod tests {
         for tool in surface.tools() {
             assert_eq!(tool.description, format!("Operação {}", tool.operation));
         }
+    }
+
+    #[test]
+    fn parameterized_path_has_no_form() {
+        #[derive(Deserialize)]
+        struct ItemParams;
+
+        impl PathParams for ItemParams {
+            const PATH: &'static str = "/items/{id}";
+
+            fn to_uri(&self) -> Uri {
+                Uri::from_static("/items/1")
+            }
+        }
+
+        impl Sealed for ItemParams {}
+
+        struct ItemSpec;
+
+        impl Sealed for ItemSpec {}
+
+        impl RouteSpec for ItemSpec {
+            const OP: OperationId = OperationId::from_static("show_item");
+            const METHOD: Method = Method::GET;
+            const AUTH: AuthRequirement = AuthRequirement::Public;
+            const EFFECT: EffectClass = EffectClass::ReadOnly;
+            type Params = ItemParams;
+            type Body = ();
+            type Output = Output;
+        }
+
+        let registry =
+            RouteRegistry::build(vec![RouteEntry::from_spec::<ItemSpec>().expect("item")])
+                .expect("registry");
+        let surface =
+            Surface::from_registry(&registry, "https://app.example", "https://app.example");
+        assert_eq!(surface.tools().len(), 1);
+        assert_eq!(surface.webmcp_forms().count(), 0);
     }
 
     #[test]

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use http::Method;
 
 use crate::contract::{
-    AuthRequirement, Budget, EffectClass, OperationId, OriginPolicy, PathParams, RouteSpec,
-    Visibility,
+    AuthRequirement, Budget, CsrfRoute, EffectClass, OperationId, OriginPolicy, PathParams,
+    RouteSpec, Visibility,
 };
 use crate::error::RouteError;
 use crate::policy::ResponsePolicy;
@@ -25,6 +25,9 @@ pub struct RouteEntry {
     budget: Budget,
     origins: OriginPolicy,
     policy: ResponsePolicy,
+    csrf: CsrfRoute,
+    timeout: Option<std::time::Duration>,
+    head_static: bool,
 }
 
 impl RouteEntry {
@@ -34,27 +37,7 @@ impl RouteEntry {
         validate_path(R::OP, R::Params::PATH)?;
         validate_budget(R::OP, R::BUDGET)?;
         let policy = ResponsePolicy::from_spec::<R>()?;
-        if matches!(R::CACHE.visibility, Visibility::Public)
-            && (R::AUTH == AuthRequirement::Authenticated || !R::COOKIE.is_none())
-        {
-            return Err(RouteError::PolicyMismatch {
-                op: R::OP,
-                reason: "resposta pública não pode ser autenticada nem carregar cookie",
-            });
-        }
-        if matches!(R::METHOD, Method::GET | Method::HEAD)
-            && !matches!(R::EFFECT, EffectClass::ReadOnly)
-        {
-            return Err(RouteError::PolicyMismatch {
-                op: R::OP,
-                reason: "método seguro não pode ter efeito mutante",
-            });
-        }
-        if R::EFFECT.requires_confirmation() {
-            return Err(RouteError::UnsafeManifest {
-                reason: "efeito consequente exige ledger de confirmação",
-            });
-        }
+        validate_cross_fields::<R>(&policy)?;
         Ok(Self {
             op: R::OP,
             method: R::METHOD,
@@ -63,7 +46,10 @@ impl RouteEntry {
             effect: R::EFFECT,
             budget: R::BUDGET,
             origins: R::ORIGINS,
+            csrf: R::CSRF,
             policy,
+            timeout: R::TIMEOUT,
+            head_static: R::HEAD_STATIC,
         })
     }
 
@@ -114,6 +100,87 @@ impl RouteEntry {
     pub const fn policy(&self) -> &ResponsePolicy {
         &self.policy
     }
+
+    /// Isenção de CSRF declarada.
+    #[must_use]
+    pub const fn csrf(&self) -> CsrfRoute {
+        self.csrf
+    }
+
+    /// Prazo declarado do handler, quando existe.
+    #[must_use]
+    pub const fn timeout(&self) -> Option<std::time::Duration> {
+        self.timeout
+    }
+
+    /// Se `HEAD` pode ser respondido sem executar o handler.
+    #[must_use]
+    pub const fn head_static(&self) -> bool {
+        self.head_static
+    }
+}
+
+/// Regras cruzadas que só o par (spec, política) revela.
+fn validate_cross_fields<R: RouteSpec>(policy: &ResponsePolicy) -> Result<(), RouteError> {
+    let op = R::OP;
+    let safe = matches!(R::METHOD, Method::GET | Method::HEAD | Method::OPTIONS);
+    if safe && !matches!(R::EFFECT, EffectClass::ReadOnly) {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "método seguro não pode ter efeito mutante",
+        });
+    }
+    if matches!(R::CACHE.visibility, Visibility::Public)
+        && (R::AUTH == AuthRequirement::Authenticated || !R::COOKIE.is_none())
+    {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "resposta pública não pode ser autenticada nem carregar cookie",
+        });
+    }
+    if matches!(R::CACHE.visibility, Visibility::Public)
+        && R::CACHE.max_age.is_none()
+        && R::CACHE.s_maxage.is_none()
+        && R::CACHE.last_modified.is_none()
+    {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "resposta pública exige prazo ou Last-Modified",
+        });
+    }
+    if R::CACHE.immutable && R::CACHE.max_age.is_none() {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "cache imutável exige max-age",
+        });
+    }
+    if R::HEAD_STATIC && !policy.handler_cache() && !policy.has_validator() {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "HEAD estático exige ETag ou Last-Modified",
+        });
+    }
+    if let Some(reason) = R::CSRF.reason() {
+        if reason.trim().is_empty() {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "isenção de CSRF sem motivo",
+            });
+        }
+        if R::ORIGINS.allowed().is_empty() {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "isenção de CSRF exige allowlist de origem",
+            });
+        }
+        if !R::COOKIE.is_none() {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "isenção de CSRF não vale com cookie de sessão",
+            });
+        }
+    }
+    Ok(())
 }
 
 fn validate_path(op: OperationId, path: &str) -> Result<(), RouteError> {
@@ -161,6 +228,7 @@ impl RouteRegistry {
     /// Valida operações, conflitos e paths.
     pub fn build(entries: Vec<RouteEntry>) -> Result<Self, RouteError> {
         let mut by_op: BTreeMap<OperationId, usize> = BTreeMap::new();
+        let mut test_names: BTreeMap<String, OperationId> = BTreeMap::new();
         let mut by_path: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
         let mut seen: Vec<(Method, String, OperationId)> = Vec::new();
 
@@ -168,6 +236,12 @@ impl RouteRegistry {
             entry.op.validate()?;
             if by_op.insert(entry.op, index).is_some() {
                 return Err(RouteError::DuplicateOperation { op: entry.op });
+            }
+            if test_names.insert(entry.op.test_name(), entry.op).is_some() {
+                return Err(RouteError::PolicyMismatch {
+                    op: entry.op,
+                    reason: "nome de teste de operação colide",
+                });
             }
             let normalized = normalize(entry.path);
             if let Some((_, _, with)) = seen
@@ -246,34 +320,41 @@ fn normalize(path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract::{
-        AuthRequirement, Budget, CachePlan, CookiePolicy, EffectClass, OperationId, OriginPolicy,
-        RouteSpec,
-    };
-    use crate::policy::ResponsePolicy;
+    use crate::contract::{AuthRequirement, EffectClass, OperationId, RouteSpec};
+
+    #[derive(serde::Deserialize)]
+    struct TestParams;
+
+    impl PathParams for TestParams {
+        const PATH: &'static str = "/a";
+
+        fn to_uri(&self) -> http::Uri {
+            http::Uri::from_static("/a")
+        }
+    }
+
+    impl crate::contract::sealed::Sealed for TestParams {}
+
+    struct TestSpec;
+
+    impl crate::contract::sealed::Sealed for TestSpec {}
+
+    impl RouteSpec for TestSpec {
+        const OP: OperationId = OperationId::from_static("show");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        type Params = TestParams;
+        type Body = ();
+        type Output = http::Response<http_body_util::Empty<bytes::Bytes>>;
+    }
 
     fn entry(op: &'static str, method: Method, path: &'static str) -> RouteEntry {
-        let op = OperationId::try_new(op).expect("op");
-        RouteEntry {
-            op,
-            method,
-            path,
-            auth: AuthRequirement::Public,
-            effect: EffectClass::ReadOnly,
-            budget: Budget::DEFAULT,
-            origins: OriginPolicy::SAME_ORIGIN,
-            policy: ResponsePolicy {
-                cache: CachePlan::PRIVATE,
-                vary: Box::default(),
-                cookie: CookiePolicy::NONE,
-                content_type: "application/json",
-                content_length: None,
-                handler_cache: false,
-                etag: crate::contract::ETag::weak("x").expect("etag"),
-                origins: OriginPolicy::SAME_ORIGIN,
-                headers: Box::default(),
-            },
-        }
+        let mut entry = RouteEntry::from_spec::<TestSpec>().expect("entry");
+        entry.op = OperationId::try_new(op).expect("op");
+        entry.method = method;
+        entry.path = path;
+        entry
     }
 
     #[test]
@@ -331,6 +412,153 @@ mod tests {
                 OperationId::from_static("zeta")
             ]
         );
+    }
+
+    use crate::contract::{CachePlan, CookiePolicy};
+
+    macro_rules! spec_variant {
+        ($name:ident, method: $method:expr, effect: $effect:expr $(, $key:ident : $ty:ty = $value:expr)*) => {
+            struct $name;
+            impl crate::contract::sealed::Sealed for $name {}
+            impl RouteSpec for $name {
+                const OP: OperationId = OperationId::from_static(stringify!($name));
+                const METHOD: Method = $method;
+                const AUTH: AuthRequirement = AuthRequirement::Public;
+                const EFFECT: EffectClass = $effect;
+                type Params = TestParams;
+                type Body = ();
+                type Output = http::Response<http_body_util::Empty<bytes::Bytes>>;
+                $( const $key: $ty = $value; )*
+            }
+        };
+    }
+
+    spec_variant!(MutatingGet, method: Method::GET, effect: EffectClass::Mutating);
+    spec_variant!(
+        PublicNoMaxAge,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CACHE: CachePlan = CachePlan {
+            visibility: Visibility::Public,
+            max_age: None,
+            s_maxage: None,
+            immutable: false,
+            version: "v",
+            last_modified: None,
+        }
+    );
+    spec_variant!(
+        ImmutableNoMaxAge,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CACHE: CachePlan = CachePlan {
+            visibility: Visibility::Private,
+            max_age: None,
+            s_maxage: None,
+            immutable: true,
+            version: "v",
+            last_modified: None,
+        }
+    );
+    spec_variant!(
+        StaticHeadNoValidator,
+        method: Method::HEAD,
+        effect: EffectClass::ReadOnly,
+        HEAD_STATIC: bool = true
+    );
+    spec_variant!(
+        ExemptBlankReason,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CSRF: CsrfRoute = CsrfRoute::Exempt(" "),
+        ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"])
+    );
+    spec_variant!(
+        ExemptNoOrigins,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CSRF: CsrfRoute = CsrfRoute::Exempt("webhook assinado")
+    );
+    spec_variant!(
+        ExemptWithCookie,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CSRF: CsrfRoute = CsrfRoute::Exempt("webhook assinado"),
+        ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"]),
+        COOKIE: CookiePolicy = CookiePolicy::session("__Host-session")
+    );
+    spec_variant!(
+        ExemptWithOrigin,
+        method: Method::GET,
+        effect: EffectClass::ReadOnly,
+        CSRF: CsrfRoute = CsrfRoute::Exempt("webhook assinado"),
+        ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"])
+    );
+
+    fn spec_error<R: RouteSpec>() -> RouteError {
+        RouteEntry::from_spec::<R>().expect_err("spec deveria ser recusada")
+    }
+
+    #[test]
+    fn safe_method_cannot_mutate() {
+        assert!(matches!(
+            spec_error::<MutatingGet>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn public_cache_requires_freshness() {
+        assert!(matches!(
+            spec_error::<PublicNoMaxAge>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn immutable_cache_requires_max_age() {
+        assert!(matches!(
+            spec_error::<ImmutableNoMaxAge>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn static_head_requires_validator() {
+        assert!(matches!(
+            spec_error::<StaticHeadNoValidator>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn csrf_exemption_requires_reason() {
+        assert!(matches!(
+            spec_error::<ExemptBlankReason>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn csrf_exemption_requires_origin_allowlist() {
+        assert!(matches!(
+            spec_error::<ExemptNoOrigins>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn csrf_exemption_refuses_session_cookie() {
+        assert!(matches!(
+            spec_error::<ExemptWithCookie>(),
+            RouteError::PolicyMismatch { .. }
+        ));
+    }
+
+    #[test]
+    fn csrf_exemption_with_origin_is_accepted() {
+        let entry = RouteEntry::from_spec::<ExemptWithOrigin>().expect("entry");
+        assert!(entry.csrf().is_exempt());
     }
 
     // Ajuda a inferência do trait em teste de compilação.

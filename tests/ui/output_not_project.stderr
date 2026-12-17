@@ -1,0 +1,22 @@
+error[E0277]: `String` não é uma saída projetável
+  --> tests/ui/output_not_project.rs:30:19
+   |
+30 |     type Output = String;
+   |                   ^^^^^^ a saída precisa implementar `Project`
+   |
+   = help: the trait `Project` is not implemented for `String`
+   = note: devolva `http::Response<B>` ou implemente `Project` para o seu tipo
+help: the trait `Project` is implemented for `Response<B>`
+  --> src/contract.rs
+   |
+   | / impl<B> Project for http::Response<B>
+   | | where
+   | |     B: Body<Data = Bytes> + Send + 'static,
+   | |___________________________________________^
+note: required by a bound in `router_auy::contract::RouteSpec::Output`
+  --> src/contract.rs
+   |
+   | pub trait RouteSpec: sealed::Sealed + Sized {
+...
+   |     type Output: Project;
+   |                  ^^^^^^^ required by this bound in `RouteSpec::Output`

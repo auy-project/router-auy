@@ -1,13 +1,12 @@
-//! Prova de ponta a ponta: origem e CSRF são checados antes do handler.
-#![cfg(feature = "axum-adapter")]
+// Prova de ponta a ponta: origem e CSRF são checados antes do handler.
 
 use axum::body::Body;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use http::{Method, StatusCode, Uri, header};
-use router_auy::adapter::Routes;
-use router_auy::authority::CsrfConfig;
-use router_auy::contract::{
+use crate::adapter::Routes;
+use crate::authority::CsrfConfig;
+use crate::contract::{
     AuthRequirement, Budget, CachePlan, CookiePolicy, EffectClass, OperationId, OriginPolicy,
     PathParams, RouteSpec, sealed::Sealed,
 };
@@ -68,7 +67,7 @@ async fn mutate(_params: ItemParams) -> http::Response<Body> {
         .expect("response")
 }
 
-fn app() -> router_auy::adapter::App {
+fn app() -> crate::adapter::App {
     Routes::new()
         .with_csrf(CsrfConfig::new(
             b"0123456789abcdef0123456789abcdef".to_vec(),
@@ -98,7 +97,7 @@ fn request(origin: &str, token: Option<&str>) -> http::Request<Body> {
 #[tokio::test]
 async fn cross_origin_is_rejected_before_effect() {
     let response = app()
-        .router()
+        .clone().into_axum()
         .oneshot(request("https://evil.example", Some("token")))
         .await
         .expect("response");
@@ -108,7 +107,7 @@ async fn cross_origin_is_rejected_before_effect() {
 #[tokio::test]
 async fn missing_csrf_token_is_rejected() {
     let response = app()
-        .router()
+        .clone().into_axum()
         .oneshot(request("https://example.com", None))
         .await
         .expect("response");
@@ -123,7 +122,7 @@ async fn valid_origin_and_token_reach_the_handler() {
     );
     let token = csrf.token("session-1").expect("token");
     let response = app()
-        .router()
+        .clone().into_axum()
         .oneshot(request("https://example.com", Some(&token)))
         .await
         .expect("response");

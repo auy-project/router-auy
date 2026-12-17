@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `METHOD`
+  --> tests/ui/missing_method.rs:23:1
+   |
+23 | impl RouteSpec for Spec {
+   | ^^^^^^^^^^^^^^^^^^^^^^^ missing `METHOD` in implementation
+   |
+   = help: implement the missing item: `const METHOD: Method = Default::default();`

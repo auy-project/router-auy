@@ -107,6 +107,14 @@ pub enum RouteError {
     /// Requisição 0-RTT: repetir sem dados antecipados.
     #[error("requisição antecipada")]
     TooEarly,
+    /// Efeito consequente à espera de confirmação humana.
+    #[error("confirmação necessária: {id}")]
+    ConfirmationRequired {
+        /// Id a confirmar.
+        id: Box<str>,
+        /// Diff nomeado, já redigido pelo ledger.
+        diff: Box<str>,
+    },
 }
 
 impl RouteError {
@@ -129,6 +137,7 @@ impl RouteError {
             Self::InvalidRequest { .. } => "route.invalid_request",
             Self::PreconditionFailed => "route.precondition_failed",
             Self::TooEarly => "route.too_early",
+            Self::ConfirmationRequired { .. } => "effect.confirmation_required",
             Self::LimitExceeded { .. } => "route.limit_exceeded",
         }
     }
@@ -144,6 +153,7 @@ impl RouteError {
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::TooEarly => StatusCode::TOO_EARLY,
+            Self::ConfirmationRequired { .. } => StatusCode::CONFLICT,
             Self::LimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::DuplicateOperation { .. }
             | Self::RouteConflict { .. }
@@ -166,6 +176,9 @@ impl RouteError {
             _ => Cow::Borrowed("cargo run -p auy -- verify module=route --strict"),
         };
         let hint = match self {
+            Self::ConfirmationRequired { id, diff } => Some(Cow::Owned(format!(
+                "Confirme {id} antes de repetir. Diff: {diff}"
+            ))),
             Self::UnmatchedOperation { valid, .. } | Self::UnmatchedPath { valid } => {
                 let options = valid
                     .iter()

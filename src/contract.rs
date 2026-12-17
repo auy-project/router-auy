@@ -66,6 +66,25 @@ impl OperationId {
     pub const fn as_str(self) -> &'static str {
         self.0
     }
+
+    /// Nome de teste convencional derivado do id: `op_` seguido do id com
+    /// caracteres não alfanuméricos trocados por `_`.
+    ///
+    /// O registry recusa dois ids com o mesmo nome de teste, para que a
+    /// convenção não colida.
+    #[must_use]
+    pub fn test_name(self) -> String {
+        let mut name = String::with_capacity(self.0.len().saturating_add(3));
+        name.push_str("op_");
+        for byte in self.0.bytes() {
+            name.push(if byte.is_ascii_alphanumeric() {
+                char::from(byte)
+            } else {
+                '_'
+            });
+        }
+        name
+    }
 }
 
 impl fmt::Display for OperationId {
@@ -84,6 +103,11 @@ impl fmt::Debug for OperationId {
 ///
 /// Implementado pelo consumidor via `TypedPath`; o adaptador fornece a implementação
 /// blanket para `axum_extra::routing::TypedPath`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` não é um path tipado",
+    label = "o router recusa `Path<String>`/`HashMap` como parâmetros",
+    note = "use um newtype que implemente `FromStr`, como em `#[derive(axum_extra::routing::TypedPath)]`"
+)]
 pub trait PathParams: DeserializeOwned {
     /// O path com capturas, por exemplo `/orders/{id}`.
     const PATH: &'static str;
@@ -93,6 +117,11 @@ pub trait PathParams: DeserializeOwned {
 }
 
 /// Projeção de uma saída de caso de uso em resposta HTTP.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` não é uma saída projetável",
+    label = "a saída precisa implementar `Project`",
+    note = "devolva `http::Response<B>` ou implemente `Project` para o seu tipo"
+)]
 pub trait Project {
     /// Corpo produzido.
     type Body: Body<Data = Bytes> + Send + 'static;
@@ -143,12 +172,14 @@ impl EffectClass {
 }
 
 /// Orçamento declarado por operação.
+///
+/// O tempo não mora aqui: prazo é `RouteSpec::TIMEOUT` e só existe quando a
+/// operação declara um. Aplicar `timeout` a toda requisição custa um registro de
+/// timer por chamada e não cobre o streaming do corpo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Budget {
     /// Tamanho máximo do corpo da requisição.
     pub body_bytes: usize,
-    /// Tempo máximo da operação.
-    pub duration: Duration,
     /// Eventos máximos em stream.
     pub max_events: u32,
     /// Concorrência máxima.
@@ -159,7 +190,6 @@ impl Budget {
     /// Default pequeno e seguro.
     pub const DEFAULT: Self = Self {
         body_bytes: 1_048_576,
-        duration: Duration::from_secs(30),
         max_events: 1_024,
         max_concurrent: 64,
     };
@@ -296,6 +326,35 @@ impl CachePlan {
     }
 }
 
+/// Isenção de CSRF declarada pela operação.
+///
+/// A isenção é uma exceção nomeada: só vale com um motivo escrito e uma
+/// allowlist de origem explícita, nunca com cookie de sessão.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CsrfRoute {
+    /// Valida CSRF quando a requisição mutante carrega sessão.
+    Inherit,
+    /// Isenta a operação, registrando o motivo no manifesto.
+    Exempt(&'static str),
+}
+
+impl CsrfRoute {
+    /// Motivo declarado, quando isento.
+    #[must_use]
+    pub const fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Inherit => None,
+            Self::Exempt(reason) => Some(reason),
+        }
+    }
+
+    /// Se a operação isenta CSRF.
+    #[must_use]
+    pub const fn is_exempt(self) -> bool {
+        matches!(self, Self::Exempt(_))
+    }
+}
+
 /// Política de `SameSite`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -421,6 +480,89 @@ pub enum Conditional {
     PreconditionFailed,
 }
 
+/// Política de `Content-Security-Policy` declarada por operação.
+///
+/// O adaptador deriva o header; o handler não escolhe valor. `frame-ancestors`
+/// não pertence a esta lista: vem de [`OriginPolicy::exposed`], para que uma
+/// única fonte responda quem pode embutir a página.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Csp {
+    directives: &'static [(&'static str, &'static [&'static str])],
+}
+
+impl Csp {
+    /// Marcador substituído pelo nonce da requisição.
+    pub const NONCE: &'static str = "{nonce}";
+
+    /// Política fechada para HTML servido por este adaptador.
+    ///
+    /// Cobre script com nonce e `strict-dynamic`, estilo próprio com nonce,
+    /// imagem própria e `data:`, fonte própria e `connect-src 'self'`; o resto
+    /// herda `default-src 'none'`. É o mínimo que deixa `html-auy` +
+    /// `css-auy` + `template-auy` funcionarem sem abrir a política a esmo.
+    pub const STRICT: Self = Self {
+        directives: &[
+            ("default-src", &["'none'"]),
+            (
+                "script-src",
+                &["'self'", "'nonce-{nonce}'", "'strict-dynamic'"],
+            ),
+            ("style-src", &["'self'", "'nonce-{nonce}'"]),
+            ("img-src", &["'self'", "data:"]),
+            ("font-src", &["'self'"]),
+            ("connect-src", &["'self'"]),
+            ("object-src", &["'none'"]),
+            ("base-uri", &["'none'"]),
+            ("form-action", &["'self'"]),
+        ],
+    };
+
+    /// Política declarada pelo consumidor.
+    #[must_use]
+    pub const fn new(directives: &'static [(&'static str, &'static [&'static str])]) -> Self {
+        Self { directives }
+    }
+
+    /// Diretivas declaradas, na ordem canônica de emissão.
+    #[must_use]
+    pub const fn directives(self) -> &'static [(&'static str, &'static [&'static str])] {
+        self.directives
+    }
+
+    /// Serializa o header com o nonce e as origens que podem embutir.
+    ///
+    /// Fonte já validada no boot; o nonce é validado pelo adaptador. Diretiva
+    /// vazia vira `'none'`, como no resto do stack.
+    #[must_use]
+    pub fn header(self, nonce: Option<&str>, ancestors: &str) -> String {
+        let mut out = String::with_capacity(256);
+        let nonce = nonce.unwrap_or_default();
+        for (index, (name, sources)) in self.directives.iter().enumerate() {
+            if index > 0 {
+                out.push_str("; ");
+            }
+            out.push_str(name);
+            if sources.is_empty() {
+                out.push_str(" 'none'");
+                continue;
+            }
+            for source in *sources {
+                out.push(' ');
+                if let Some((before, after)) = source.split_once(Self::NONCE) {
+                    out.push_str(before);
+                    out.push_str(nonce);
+                    out.push_str(after);
+                } else {
+                    out.push_str(source);
+                }
+            }
+        }
+        out.push_str("; frame-ancestors ");
+        out.push_str(ancestors);
+        out
+    }
+}
+
 /// Especificação de uma operação.
 ///
 /// É implementada pelo consumidor. `Params` carrega o path; não há `const PATH` duplicado.
@@ -439,6 +581,19 @@ pub trait RouteSpec: sealed::Sealed + Sized {
     const ORIGINS: OriginPolicy = OriginPolicy::SAME_ORIGIN;
     /// Orçamento.
     const BUDGET: Budget = Budget::DEFAULT;
+    /// Prazo máximo do handler, quando declarado.
+    ///
+    /// `None` (default) não registra timer: o custo por requisição é pago por
+    /// todas as rotas quando o timeout é sempre ligado.
+    const TIMEOUT: Option<Duration> = None;
+    /// Se `HEAD` pode ser respondido sem executar o handler.
+    ///
+    /// `false` (default) executa e descarta o corpo, para que status, `ETag` e
+    /// `Content-Length` sejam idênticos aos de `GET`. `true` só para assets
+    /// estáticos cujo status não depende do caso de uso.
+    const HEAD_STATIC: bool = false;
+    /// Política de CSP derivada no adaptador.
+    const CSP: Csp = Csp::STRICT;
     /// Headers que variam a resposta.
     const VARY: &'static [&'static str] = &[];
     /// Cookie de sessão.
@@ -451,6 +606,11 @@ pub trait RouteSpec: sealed::Sealed + Sized {
     ///
     /// Use quando a identidade da representação vem de um manifesto (asset) e não da rota.
     const HANDLER_CACHE: bool = false;
+    /// Isenção de CSRF declarada pela operação.
+    ///
+    /// O default valida CSRF em toda mutação com sessão. `Exempt` exige motivo
+    /// não vazio e allowlist de origem; ver [`CsrfRoute`].
+    const CSRF: CsrfRoute = CsrfRoute::Inherit;
 
     /// Parâmetros tipados.
     type Params: PathParams;

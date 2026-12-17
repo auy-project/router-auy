@@ -9,6 +9,7 @@
 //! A invariante central é: contrato nomeia a operação, adaptador valida, destino autoriza por
 //! requisição. Nenhum texto de request escolhe verbo, destino ou permissão.
 
+pub mod asset;
 pub mod authority;
 pub mod contract;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod link;
 pub mod policy;
 pub mod projection;
 pub mod registry;
+pub mod untrusted;
 
 #[cfg(feature = "axum-adapter")]
 pub mod adapter;
