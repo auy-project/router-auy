@@ -5,6 +5,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
+use std::time::Duration;
 
 use hmac::{Hmac, Mac};
 use http::{HeaderMap, Method};
@@ -354,13 +355,28 @@ pub struct RateLimitPolicy {
     pub burst: u32,
     /// Reposição por segundo.
     pub per_second: u32,
+    /// Espera sugerida no `Retry-After` de `429`, quando declarada.
+    ///
+    /// `None` não inventa valor: o header só existe se a política o declarar.
+    pub retry_after: Option<Duration>,
 }
 
 impl RateLimitPolicy {
     /// Constrói a política.
     #[must_use]
     pub const fn new(burst: u32, per_second: u32) -> Self {
-        Self { burst, per_second }
+        Self {
+            burst,
+            per_second,
+            retry_after: None,
+        }
+    }
+
+    /// Declara a espera sugerida no `Retry-After`.
+    #[must_use]
+    pub const fn with_retry_after(mut self, retry_after: Duration) -> Self {
+        self.retry_after = Some(retry_after);
+        self
     }
 }
 

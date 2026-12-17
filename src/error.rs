@@ -84,6 +84,8 @@ pub enum RouteError {
     LimitExceeded {
         /// Nome do limite.
         limit: &'static str,
+        /// Espera sugerida ao cliente, quando a política declara uma.
+        retry_after: Option<std::time::Duration>,
     },
     /// Path desconhecido no registry.
     #[error("path desconhecido")]

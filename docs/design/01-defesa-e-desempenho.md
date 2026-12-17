@@ -1,6 +1,6 @@
 # router-auy — defesa e desempenho
 
-**Status: rascunho, não é contrato nem resultado medido.** O diretório ainda não tem crate, `RouteSpec`, registry, `trybuild`, golden, sidecar ou implementação; nada abaixo foi executado e nenhum comando está verde. Este documento registra intenção de defesa, divisão de responsabilidade e prova a escrever — não conformidade, não selo de segurança, não medição de desempenho. Norma: `AIOA-thesis/AGENTS.md:15-45`, `AGENTS.md:115-128`, `AGENTS.md:156-162`, `AGENTS.md:182-195`; `AIOA-thesis/SKILL.md:14-25`, `SKILL.md:198-199`, `SKILL.md:213-225`. Plano de adesão: [`00-plano-aioa.md`](00-plano-aioa.md).
+**Status: rascunho, não é contrato nem resultado medido.** O crate existe; `trybuild`, golden, sidecar e medições publicadas ainda não. O que abaixo depende de execução continua não medido. Este documento registra intenção de defesa, divisão de responsabilidade e prova a escrever — não conformidade, não selo de segurança, não medição de desempenho. Norma: `AIOA-thesis/AGENTS.md:15-45`, `AGENTS.md:115-128`, `AGENTS.md:156-162`, `AGENTS.md:182-195`; `AIOA-thesis/SKILL.md:14-25`, `SKILL.md:198-199`, `SKILL.md:213-225`. Plano de adesão: [`00-plano-aioa.md`](00-plano-aioa.md).
 
 ## 1) Ameaças e superfícies
 

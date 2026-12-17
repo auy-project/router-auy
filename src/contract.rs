@@ -3,6 +3,7 @@
 //! Nada aqui conhece `axum`. `PathParams` e `Project` são implementados para tipos do
 //! adaptador atrás da feature `axum-adapter`.
 
+use std::convert::Infallible;
 use std::fmt;
 use std::time::Duration;
 
@@ -116,6 +117,71 @@ pub trait PathParams: DeserializeOwned {
     fn to_uri(&self) -> Uri;
 }
 
+/// Corpo vazio: a resposta sem representação (`304`, `303`, `418` textual não).
+///
+/// `http-body` não traz `Empty`; este tipo cobre a necessidade sem dependência nova.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct EmptyBody;
+
+impl Body for EmptyBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        std::task::Poll::Ready(None)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        true
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(0)
+    }
+}
+
+/// Corpo com uma única carga de bytes.
+///
+/// Cobre respostas de corpo estático pequeno (`418`, redirect com mensagem) sem
+/// depender de `http-body-util`, que não é dependência do crate.
+#[derive(Clone, Debug)]
+pub struct BytesBody(Option<Bytes>);
+
+impl BytesBody {
+    /// Corpo com a carga declarada.
+    #[must_use]
+    pub const fn new(bytes: Bytes) -> Self {
+        Self(Some(bytes))
+    }
+}
+
+impl Body for BytesBody {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        _cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        std::task::Poll::Ready(self.0.take().map(|bytes| Ok(http_body::Frame::data(bytes))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.0.is_none()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(
+            self.0
+                .as_ref()
+                .map_or(0, |bytes| u64::try_from(bytes.len()).unwrap_or(u64::MAX)),
+        )
+    }
+}
+
 /// Projeção de uma saída de caso de uso em resposta HTTP.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` não é uma saída projetável",
@@ -168,6 +234,120 @@ impl EffectClass {
     #[must_use]
     pub const fn requires_confirmation(self) -> bool {
         matches!(self, Self::Consequential)
+    }
+}
+
+/// Propriedades semânticas de um método HTTP (RFC 9110 §9.2.1).
+///
+/// Fonte única: validação de spec, `Guard` de origem/CSRF e `Allow` consultam
+/// este tipo em vez de repetir `matches!`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MethodProperties {
+    /// Método não muda estado (`GET`, `HEAD`, `OPTIONS`, `TRACE`).
+    pub safe: bool,
+    /// Repetir a requisição idêntica tem o mesmo efeito (`PUT`, `DELETE` e os seguros).
+    pub idempotent: bool,
+    /// Resposta pode ser armazenada por cache sem freshness explícita.
+    pub cacheable: bool,
+}
+
+impl MethodProperties {
+    /// Propriedades do método.
+    ///
+    /// `POST` só é cacheável com freshness explícita, por isso não é aqui;
+    /// método desconhecido é tratado como inseguro.
+    #[must_use]
+    pub fn of(method: &Method) -> Self {
+        match method.as_str() {
+            "GET" | "HEAD" => Self {
+                safe: true,
+                idempotent: true,
+                cacheable: true,
+            },
+            "OPTIONS" | "TRACE" => Self {
+                safe: true,
+                idempotent: true,
+                cacheable: false,
+            },
+            "PUT" | "DELETE" => Self {
+                safe: false,
+                idempotent: true,
+                cacheable: false,
+            },
+            _ => Self {
+                safe: false,
+                idempotent: false,
+                cacheable: false,
+            },
+        }
+    }
+}
+
+/// Métodos aceitos via campo `_method` de formulário.
+///
+/// O override nunca muda o roteamento: a rota é registrada pelo método de fio
+/// (`POST`). Ele troca o método semântico antes de origem/CSRF, e só para os
+/// métodos declarados; `GET`, `HEAD` e `OPTIONS` nunca são alcançáveis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FormMethod {
+    put: bool,
+    patch: bool,
+    delete: bool,
+}
+
+impl FormMethod {
+    /// Ignora o campo `_method` (default).
+    pub const IGNORE: Self = Self {
+        put: false,
+        patch: false,
+        delete: false,
+    };
+    /// Aceita `_method=put`.
+    pub const PUT: Self = Self {
+        put: true,
+        patch: false,
+        delete: false,
+    };
+    /// Aceita `_method=put` e `_method=patch`.
+    pub const PUT_PATCH: Self = Self {
+        put: true,
+        patch: true,
+        delete: false,
+    };
+    /// Aceita `_method=put`, `_method=patch` e `_method=delete`.
+    pub const PUT_PATCH_DELETE: Self = Self {
+        put: true,
+        patch: true,
+        delete: true,
+    };
+
+    /// Se o campo `_method` é ignorado.
+    #[must_use]
+    pub const fn is_ignore(self) -> bool {
+        !self.put && !self.patch && !self.delete
+    }
+
+    /// Se o método é aceito pelo override.
+    #[must_use]
+    pub fn allows(self, method: &Method) -> bool {
+        match method.as_str() {
+            "PUT" => self.put,
+            "PATCH" => self.patch,
+            "DELETE" => self.delete,
+            _ => false,
+        }
+    }
+
+    /// Converte o token de `_method` no método, se declarado e aceito.
+    #[must_use]
+    pub fn parse(self, token: &str) -> Option<Method> {
+        let method = match token.to_ascii_lowercase().as_str() {
+            "put" => Method::PUT,
+            "patch" => Method::PATCH,
+            "delete" => Method::DELETE,
+            _ => return None,
+        };
+        self.allows(&method).then_some(method)
     }
 }
 
@@ -611,6 +791,28 @@ pub trait RouteSpec: sealed::Sealed + Sized {
     /// O default valida CSRF em toda mutação com sessão. `Exempt` exige motivo
     /// não vazio e allowlist de origem; ver [`CsrfRoute`].
     const CSRF: CsrfRoute = CsrfRoute::Inherit;
+
+    /// Métodos aceitos via campo `_method` de formulário.
+    ///
+    /// O default ignora o campo. Quando declarado, o adaptador lê o corpo do
+    /// formulário antes das checagens e troca o método semântico; a rota
+    /// continua registrada pelo método de fio.
+    const FORM_METHOD: FormMethod = FormMethod::IGNORE;
+    /// Recursos públicos e estáticos a pré-carregar com `Link: rel=preload`.
+    ///
+    /// Cada path precisa resolver para asset servido pelo app; URL de sessão é
+    /// recusada no boot.
+    const PRELOAD: &'static [&'static str] = &[];
+    /// Caminho interno do JSON de Speculation Rules.
+    ///
+    /// Só é aceito em operação pública: regra em página autenticada pré-renderiza
+    /// conteúdo de sessão.
+    const SPECULATION_RULES: Option<&'static str> = None;
+    /// Se a operação pode aparecer em `sitemap.xml`.
+    ///
+    /// O default é não indexável: entrar no sitemap é declaração explícita. Com
+    /// captura no path a operação nunca entra (não há URL única a enumerar).
+    const INDEXABLE: bool = false;
 
     /// Parâmetros tipados.
     type Params: PathParams;

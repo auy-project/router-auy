@@ -4,7 +4,7 @@
 
 ## 1) Estado e critério de pronto para ser membro AIOA
 
-**Estado hoje:** o diretório contém apenas `MODULE.md` e `README.md`. `MODULE.md` declara `id: route`, `token: route-spec`, `owner: auy-router`, `public`, `data`, `commands`, `read_first` e `invariants` (`MODULE.md:1-43`); `README.md:3` classifica o projeto como proposta de fase de desenho. `read_first: [MODULE.md, route.contract, mount.rs, mount.test, headers.rs]` nomeia quatro arquivos inexistentes. Não há crate, `RouteSpec`, `trybuild`, registry, golden, sidecar, índice, ADR ou medição. Portanto **router-auy não é módulo AIOA hoje**.
+**Estado em 2026-12-17:** o crate `router-auy` existe (`src/`), com gate local em `tools/verify.sh`; o que segue descreve o plano de adesão e pode estar defasado em relação a `MODULE.md`, que é a verdade. `MODULE.md` declara `id: route`, `token: route-spec`, `owner: auy-router`, `public`, `data`, `commands`, `read_first` e `invariants` (`MODULE.md:1-43`); `README.md:3` classifica o projeto como proposta de fase de desenho. `read_first: [MODULE.md, route.contract, mount.rs, mount.test, headers.rs]` nomeia quatro arquivos inexistentes. Não há crate, `RouteSpec`, `trybuild`, registry, golden, sidecar, índice, ADR ou medição. Portanto **router-auy não é módulo AIOA hoje**.
 
 **O que precisa existir para virar membro:**
 

@@ -16,8 +16,13 @@ pub mod error;
 pub mod link;
 pub mod policy;
 pub mod projection;
+pub mod redirect;
 pub mod registry;
+pub mod special;
+pub mod teapot;
 pub mod untrusted;
 
 #[cfg(feature = "axum-adapter")]
 pub mod adapter;
+#[cfg(feature = "axum-adapter")]
+mod form_method;

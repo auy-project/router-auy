@@ -1,8 +1,9 @@
 # router-auy — plano de implementação
 
-> **Status: plano, não contrato.** Norma: `MODULE.md` e `../../AIOA-thesis/`.
-> Nada aqui está implementado, medido ou verde. O desenho de base está em
-> [`../design/`](../design/); este diretório não substitui os invariantes.
+> **Status: plano histórico, não contrato.** Norma: `MODULE.md` e `../../AIOA-thesis/`.
+> O crate existe e o gate local está em `tools/verify.sh`; números e critérios ainda não
+> publicados continuam não medidos. O desenho de base está em [`../design/`](../design/);
+> este diretório não substitui os invariantes.
 
 ## 1. Para que serve
 

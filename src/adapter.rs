@@ -24,7 +24,10 @@ use crate::authority::{
     AuthContext, Authorizer, ConfirmationLedger, CsrfConfig, EffectDecision, EffectRequest, Grant,
     IpPolicySet, NonceSource, RateKey, RateLimitPolicy, RateLimiter, TrustedProxies, client_ip,
 };
-use crate::contract::{AuthRequirement, Conditional, ETag, OperationId, PathParams, RouteSpec};
+use crate::contract::{
+    AuthRequirement, Conditional, ETag, MethodProperties, OperationId, OriginPolicy, PathParams,
+    RouteSpec,
+};
 use crate::error::RouteError;
 use crate::policy::{SecurityValues, evaluate_conditional, origin_allowed};
 use crate::registry::{RouteEntry, RouteRegistry};
@@ -179,14 +182,17 @@ where
 
 impl IntoResponse for RouteError {
     fn into_response(self) -> Response {
-        let retryable = matches!(self, Self::LimitExceeded { .. });
+        let retry_after = match &self {
+            Self::LimitExceeded { retry_after, .. } => *retry_after,
+            _ => None,
+        };
         let status = self.status();
         let envelope = self.envelope();
         let mut response = (status, axum::Json(envelope)).into_response();
-        if retryable {
-            response
-                .headers_mut()
-                .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        if let Some(retry_after) = retry_after
+            && let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
         }
         response
     }
@@ -239,7 +245,7 @@ pub struct Routes<S = ()> {
     paths: BTreeSet<&'static str>,
     path_owners: BTreeMap<&'static str, OperationId>,
     security: crate::policy::SecurityHeaders,
-    methods: Vec<(Method, &'static str, OperationId)>,
+    methods: Vec<(Method, String, OperationId)>,
     errors: Vec<RouteError>,
     authorizer: Option<Arc<dyn Authorizer>>,
     csrf: Option<CsrfConfig>,
@@ -251,6 +257,10 @@ pub struct Routes<S = ()> {
     confirmation: Option<Arc<dyn ConfirmationLedger>>,
     confirmation_header: &'static str,
     canonical_origin: Option<&'static str>,
+    asset_prefixes: Vec<&'static str>,
+    specials: Vec<crate::special::SpecialFile>,
+    auth_challenge: Option<&'static str>,
+    canonical_redirects: bool,
     mounted: bool,
 }
 
@@ -277,6 +287,10 @@ where
             confirmation: None,
             confirmation_header: "x-confirmation-id",
             canonical_origin: None,
+            asset_prefixes: Vec::new(),
+            specials: Vec::new(),
+            auth_challenge: None,
+            canonical_redirects: false,
             security: crate::policy::SecurityHeaders::MODERN,
             mounted: false,
         }
@@ -377,6 +391,29 @@ impl<S> Routes<S> {
         self
     }
 
+    /// Declara o desafio `WWW-Authenticate` das respostas `401`.
+    ///
+    /// Obrigatório quando existe operação autenticada: a RFC 9110 exige o
+    /// challenge, e o valor é do esquema de autenticação do app (`Bearer
+    /// realm="api"`), nunca inventado aqui.
+    #[must_use]
+    pub fn with_auth_challenge(mut self, challenge: &'static str) -> Self {
+        self.reject_late_config();
+        self.auth_challenge = Some(challenge);
+        self
+    }
+
+    /// Redireciona requisições cujo `Host` difere da origem canônica (`308`, mesmo path).
+    ///
+    /// Desligado por default: em desenvolvimento e atrás de proxy o `Host`
+    /// legítimo pode diferir da origem pública.
+    #[must_use]
+    pub fn with_canonical_redirects(mut self) -> Self {
+        self.reject_late_config();
+        self.canonical_redirects = true;
+        self
+    }
+
     /// Declara os headers de segurança aplicados a toda resposta.
     ///
     /// O default é [`SecurityHeaders::MODERN`]; `NONE` desliga os extras.
@@ -411,7 +448,7 @@ impl<S> Routes<S> {
         let method = R::METHOD;
         let path = R::Params::PATH;
         let conflicts = self.methods.iter().find(|(seen_method, seen_path, _)| {
-            *seen_path == path
+            seen_path == path
                 && (*seen_method == method
                     || (*seen_method == Method::GET && method == Method::HEAD)
                     || (*seen_method == Method::HEAD && method == Method::GET))
@@ -443,7 +480,7 @@ impl<S> Routes<S> {
             return self;
         }
         self.path_owners.insert(path, R::OP);
-        self.methods.push((method.clone(), path, R::OP));
+        self.methods.push((method.clone(), path.to_owned(), R::OP));
 
         let Ok(filter) = MethodFilter::try_from(method) else {
             self.errors.push(RouteError::PolicyMismatch {
@@ -470,6 +507,7 @@ impl<S> Routes<S> {
         let confirmation = self.confirmation.clone();
         let confirmation_header = self.confirmation_header;
         let canonical_origin = self.canonical_origin;
+        let auth_challenge = self.auth_challenge;
         let inner = handler.layer(DefaultBodyLimit::max(R::BUDGET.body_bytes));
 
         let security = Arc::new(self.security.to_headers(self.canonical_origin));
@@ -486,6 +524,15 @@ impl<S> Routes<S> {
             let inner = inner.clone();
             let semaphore = Arc::clone(&semaphore);
             async move {
+                if let Err(error) = crate::form_method::apply(
+                    &mut request,
+                    entry.form_method(),
+                    entry.budget().body_bytes,
+                )
+                .await
+                {
+                    return error.into_response();
+                }
                 let guard = Guard {
                     entry: &entry,
                     authorizer: authorizer.as_ref(),
@@ -499,19 +546,19 @@ impl<S> Routes<S> {
                     canonical_origin,
                 };
                 if let Err(response) = guard.check(&mut request) {
-                    return response;
+                    return with_auth_challenge(response, auth_challenge);
                 }
 
                 let validator = entry.policy().validator(request.uri());
                 if !entry.policy().handler_cache()
                     && let Err(response) = pre_conditional(&entry, &request, validator.as_ref())
                 {
-                    return response;
+                    return with_auth_challenge(response, auth_challenge);
                 }
 
                 let nonce = match response_nonce(&entry, nonce_source.as_ref()) {
                     Ok(nonce) => nonce,
-                    Err(response) => return response,
+                    Err(response) => return with_auth_challenge(response, auth_challenge),
                 };
                 if let Some(nonce) = &nonce {
                     request.extensions_mut().insert(CspNonce(nonce.clone()));
@@ -521,10 +568,14 @@ impl<S> Routes<S> {
                 let static_head = is_head && entry.head_static() && !entry.policy().handler_cache();
 
                 let Ok(permit) = semaphore.try_acquire_owned() else {
-                    return RouteError::LimitExceeded {
-                        limit: "concurrency",
-                    }
-                    .into_response();
+                    return with_auth_challenge(
+                        RouteError::LimitExceeded {
+                            limit: "concurrency",
+                            retry_after: None,
+                        }
+                        .into_response(),
+                        auth_challenge,
+                    );
                 };
 
                 let mut response = if static_head {
@@ -543,13 +594,23 @@ impl<S> Routes<S> {
                         .policy()
                         .apply(&mut response, nonce.as_deref(), validator.as_ref())
                 {
-                    return error.into_response();
+                    return with_auth_challenge(error.into_response(), auth_challenge);
                 }
                 apply_security_headers(
                     &security,
                     entry.policy().content_type().starts_with("text/html"),
                     &mut response,
                 );
+                let mut response = with_auth_challenge(response, auth_challenge);
+                if response.status().is_success()
+                    && let Some(rules) = entry.speculation_rules()
+                    && let Ok(value) = HeaderValue::from_str(&format!("\"{rules}\""))
+                {
+                    response
+                        .headers_mut()
+                        .entry("speculation-rules")
+                        .or_insert(value);
+                }
                 response
             }
         };
@@ -601,6 +662,12 @@ impl<S> Routes<S> {
             });
             return self;
         }
+        self.asset_prefixes.push(prefix);
+        self.methods.push((
+            Method::GET,
+            pattern.clone(),
+            OperationId::from_static("asset_mount"),
+        ));
         let source: Arc<dyn AssetSource> = Arc::new(source);
         let security = Arc::new(self.security.to_headers(self.canonical_origin));
         let handler = move |OriginalUri(uri): OriginalUri, method: Method, headers: HeaderMap| {
@@ -620,12 +687,55 @@ impl<S> Routes<S> {
         self
     }
 
+    /// Registra um arquivo especial (`robots.txt`, `sitemap.xml`, `/.well-known/...`).
+    ///
+    /// O path vem do enum fechado [`crate::special::SpecialPath`]; os bytes vêm do
+    /// build (declarados ou projetados do registry uma única vez no `finish`).
+    /// Path duplicado ou já ocupado por operação falha no boot.
+    ///
+    /// Como [`Routes::mount`], chamar `special` fecha a configuração do app.
+    pub fn special(mut self, file: crate::special::SpecialFile) -> Self {
+        self.mounted = true;
+        self.specials.push(file);
+        self
+    }
+
+    /// Monta o service worker em [`SERVICE_WORKER_PATH`].
+    ///
+    /// Path fixo: mudá-lo quebra o registro no navegador. O `Content-Type` vem do
+    /// asset e precisa ser `text/javascript`; o cache é revalidação (`no-cache`),
+    /// nunca `immutable`, porque o navegador só troca o worker quando os bytes mudam.
+    ///
+    /// Como [`Routes::mount`], chamar `service_worker` fecha a configuração do app.
+    pub fn service_worker(mut self, asset: crate::asset::Asset) -> Self
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        self.mounted = true;
+        if !asset
+            .content_type()
+            .as_bytes()
+            .starts_with(b"text/javascript")
+        {
+            self.errors.push(RouteError::InvalidRequest {
+                reason: "service worker precisa ser text/javascript",
+            });
+            return self;
+        }
+        let handler = move |headers: HeaderMap, method: Method| {
+            let asset = asset.clone();
+            async move { serve_revalidated(&asset, &method, &headers, WORKER_CACHE) }
+        };
+        self.router = self.router.route(SERVICE_WORKER_PATH, get(handler));
+        self
+    }
+
     /// Fecha o registry e aplica os fallbacks canônicos.
     #[expect(
         clippy::too_many_lines,
         reason = "finish valida o manifesto inteiro num único ponto"
     )]
-    pub fn finish(self) -> Result<App<S>, RouteError>
+    pub fn finish(mut self) -> Result<App<S>, RouteError>
     where
         S: Clone + Send + Sync + 'static,
     {
@@ -648,6 +758,11 @@ impl<S> Routes<S> {
                     reason: "rota autenticada sem autorizador",
                 });
             }
+            if entry.auth() == AuthRequirement::Authenticated && self.auth_challenge.is_none() {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "rota autenticada sem desafio WWW-Authenticate",
+                });
+            }
             if entry.policy().content_type().starts_with("text/html")
                 && !entry.policy().handler_cache()
                 && self.nonce.is_none()
@@ -658,10 +773,7 @@ impl<S> Routes<S> {
             }
             let session_ride = !entry.policy().cookie().is_none()
                 || (entry.auth() == AuthRequirement::Authenticated
-                    && !matches!(
-                        entry.method(),
-                        &Method::GET | &Method::HEAD | &Method::OPTIONS
-                    ));
+                    && !MethodProperties::of(entry.method()).safe);
             if session_ride && !entry.csrf().is_exempt() && self.csrf.is_none() {
                 return Err(RouteError::UnsafeManifest {
                     reason: "rota com sessão sem CSRF",
@@ -676,6 +788,13 @@ impl<S> Routes<S> {
         }
         if let Some(csrf) = &self.csrf {
             csrf.validate_config()?;
+        }
+        if let Some(challenge) = self.auth_challenge
+            && HeaderValue::from_str(challenge).is_err()
+        {
+            return Err(RouteError::UnsafeManifest {
+                reason: "desafio de autenticação inválido",
+            });
         }
         if let Some(origin) = self.canonical_origin {
             let valid = origin.starts_with("https://")
@@ -701,10 +820,34 @@ impl<S> Routes<S> {
         let registry = Arc::new(RouteRegistry::build(self.entries)?);
         let operations = registry.valid_operations();
 
-        let mut methods_by_path: BTreeMap<&'static str, Vec<Method>> = BTreeMap::new();
+        let specials = crate::special::compile(self.specials, &registry, self.canonical_origin)?;
+        let mut router = self.router;
+        for (path, asset) in specials {
+            if self.matcher.insert(path.path(), ()).is_err() {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "arquivo especial colide com rota",
+                });
+            }
+            self.paths.insert(path.path());
+            self.methods.push((
+                Method::GET,
+                path.path().to_owned(),
+                crate::special::SPECIAL_OPERATION,
+            ));
+            let asset = Arc::new(asset);
+            let handler = move |headers: HeaderMap, method: Method| {
+                let asset = Arc::clone(&asset);
+                async move {
+                    serve_revalidated(&asset, &method, &headers, crate::special::SPECIAL_CACHE)
+                }
+            };
+            router = router.route(path.path(), get(handler));
+        }
+
+        let mut methods_by_path: BTreeMap<&str, Vec<Method>> = BTreeMap::new();
         for (method, path, _) in &self.methods {
             methods_by_path
-                .entry(*path)
+                .entry(path.as_str())
                 .or_default()
                 .push(method.clone());
         }
@@ -718,10 +861,61 @@ impl<S> Routes<S> {
         }
         let method_matcher = Arc::new(method_matcher);
 
+        let mut origins_by_path: BTreeMap<&str, Vec<OriginPolicy>> = BTreeMap::new();
+        for entry in registry.entries() {
+            origins_by_path
+                .entry(entry.path())
+                .or_default()
+                .push(entry.origins());
+        }
+        let mut origin_matcher: matchit::Router<Vec<OriginPolicy>> = matchit::Router::new();
+        for (path, origins) in origins_by_path {
+            if origin_matcher.insert(path, origins).is_err() {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "conflito de path na política de origem",
+                });
+            }
+        }
+        let origins_by_path = Arc::new(origin_matcher);
+
+        let mut preloads: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
+        for entry in registry.entries() {
+            for path in entry.preload() {
+                let static_asset = *path == SERVICE_WORKER_PATH
+                    || self.asset_prefixes.iter().any(|prefix| {
+                        path.strip_prefix(prefix)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                    });
+                if !static_asset {
+                    return Err(RouteError::UnsafeManifest {
+                        reason: "preload fora de asset público",
+                    });
+                }
+                preloads
+                    .entry(entry.path())
+                    .or_default()
+                    .push(format!("<{path}>; rel=preload; as={}", preload_as(path)));
+            }
+        }
+        let mut preload_matcher: matchit::Router<HeaderValue> = matchit::Router::new();
+        for (path, links) in preloads {
+            let Ok(value) = HeaderValue::from_str(&links.join(", ")) else {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "valor de preload inválido",
+                });
+            };
+            if preload_matcher.insert(path, value).is_err() {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "conflito de path no preload",
+                });
+            }
+        }
+        let preloads = Arc::new(preload_matcher);
+
         let security = Arc::new(self.security.to_headers(self.canonical_origin));
         let fallback_security = Arc::clone(&security);
-        let router = self
-            .router
+        let preflight_origins = Arc::clone(&origins_by_path);
+        let router = router
             .fallback(move |_request: Request| {
                 let operations = Arc::clone(&operations);
                 let security = Arc::clone(&fallback_security);
@@ -735,12 +929,25 @@ impl<S> Routes<S> {
             .method_not_allowed_fallback(move |request: Request| {
                 let method_matcher = Arc::clone(&method_matcher);
                 let security = Arc::clone(&security);
+                let origins = Arc::clone(&preflight_origins);
                 async move {
+                    if MethodFilter::try_from(request.method().clone()).is_err() {
+                        let mut response = StatusCode::NOT_IMPLEMENTED.into_response();
+                        apply_security_headers(&security, false, &mut response);
+                        return response;
+                    }
                     let path = request.uri().path().to_owned();
-                    let allow = method_matcher
+                    let methods = method_matcher
                         .at(&path)
-                        .map(|matched| allow_value(matched.value.as_slice()))
+                        .map(|matched| matched.value.clone())
                         .unwrap_or_default();
+                    if request.method() == Method::OPTIONS && !methods.is_empty() {
+                        let policy = origins
+                            .at(&path)
+                            .map_or(&[][..], |matched| matched.value.as_slice());
+                        return preflight(&request, &methods, policy, &security);
+                    }
+                    let allow = allow_value(&methods);
                     let allow_value = HeaderValue::from_str(&allow).ok();
                     let error = RouteError::MethodNotAllowed {
                         method: request.method().clone(),
@@ -755,6 +962,38 @@ impl<S> Routes<S> {
                     response
                 }
             });
+
+        // Barra final e origem canônica: redireciona antes de casar a rota, para que a
+        // variante nunca exista como segunda representação indexável.
+        let matcher = Arc::new(self.matcher);
+        let canonical = self.canonical_origin.filter(|_| self.canonical_redirects);
+        let middleware_preloads = preloads;
+        let router = router.layer(axum::middleware::from_fn(
+            move |request: Request, next: axum::middleware::Next| {
+                let matcher = Arc::clone(&matcher);
+                let preloads = Arc::clone(&middleware_preloads);
+                async move {
+                    let path = request.uri().path().to_owned();
+                    if let Some(response) = canonical_redirect(&request, &matcher, canonical) {
+                        return response;
+                    }
+                    let mut response = next.run(request).await;
+                    if response.status().is_success()
+                        && response
+                            .headers()
+                            .get(header::CONTENT_TYPE)
+                            .is_some_and(|value| value.as_bytes().starts_with(b"text/html"))
+                        && let Some(value) = preloads.at(&path).ok().map(|matched| matched.value)
+                    {
+                        response
+                            .headers_mut()
+                            .entry(header::LINK)
+                            .or_insert_with(|| value.clone());
+                    }
+                    response
+                }
+            },
+        ));
 
         Ok(App { router, registry })
     }
@@ -782,7 +1021,7 @@ impl Guard<'_> {
         let ip = client_ip(peer, request.headers(), self.trusted);
         request.extensions_mut().insert(ClientIp(ip));
 
-        let is_safe = matches!(request.method(), &Method::GET | &Method::HEAD);
+        let is_safe = MethodProperties::of(request.method()).safe;
         // Bearer de verdade: esquema nomeado e token não vazio. Presença crua de
         // `Authorization` não pode pular as checagens de origem/CSRF.
         let has_bearer = request
@@ -844,7 +1083,12 @@ impl Guard<'_> {
                 client_ip: ip,
                 subject: None,
             };
-            if let Err(error) = limiter.check(&key, policy) {
+            if let Err(mut error) = limiter.check(&key, policy) {
+                if let RouteError::LimitExceeded { retry_after, .. } = &mut error
+                    && retry_after.is_none()
+                {
+                    *retry_after = policy.retry_after;
+                }
                 return Err(error.into_response());
             }
         }
@@ -949,6 +1193,19 @@ struct Caller {
     has_bearer: bool,
 }
 
+/// Acrescenta o desafio `WWW-Authenticate` a uma resposta `401`.
+fn with_auth_challenge(mut response: Response, challenge: Option<&'static str>) -> Response {
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Some(challenge) = challenge
+    {
+        response
+            .headers_mut()
+            .entry(header::WWW_AUTHENTICATE)
+            .or_insert_with(|| HeaderValue::from_static(challenge));
+    }
+    response
+}
+
 /// Insere os headers de segurança sem sobrescrever o que o handler já definiu.
 fn apply_security_headers(values: &SecurityValues, document: bool, response: &mut Response) {
     let target = response.headers_mut();
@@ -962,14 +1219,176 @@ fn apply_security_headers(values: &SecurityValues, document: bool, response: &mu
     }
 }
 
+/// Path fixo do service worker: mudar quebra o registro no navegador.
+pub const SERVICE_WORKER_PATH: &str = "/sw.js";
+
+/// Cache do service worker: revalidação curta, nunca `immutable`.
+const WORKER_CACHE: HeaderValue = HeaderValue::from_static("no-cache");
+
+/// Resposta revalidável: `ETag` do conteúdo, `HEAD` sem corpo, sem `Range`.
+fn serve_revalidated(
+    asset: &crate::asset::Asset,
+    method: &Method,
+    headers: &HeaderMap,
+    cache: HeaderValue,
+) -> Response {
+    if let Some(value) = headers.get(header::IF_NONE_MATCH)
+        && etag_matches(value, asset.etag(), false)
+    {
+        let mut response = Response::new(axum::body::Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        let out = response.headers_mut();
+        out.insert(header::ETAG, asset.etag_header().clone());
+        out.insert(header::CACHE_CONTROL, cache);
+        return response;
+    }
+    let mut response = if *method == Method::HEAD {
+        Response::new(axum::body::Body::empty())
+    } else {
+        Response::new(axum::body::Body::from(asset.bytes().clone()))
+    };
+    let out = response.headers_mut();
+    out.insert(header::ETAG, asset.etag_header().clone());
+    out.insert(header::CACHE_CONTROL, cache);
+    out.insert(header::CONTENT_TYPE, asset.content_type().clone());
+    out.insert(header::CONTENT_LENGTH, asset.length_header().clone());
+    out.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    response
+}
+
+/// `OPTIONS` automático: `204` com `Allow` completo e CORS só para origem declarada.
+fn preflight(
+    request: &Request,
+    methods: &[Method],
+    origins: &[OriginPolicy],
+    security: &SecurityValues,
+) -> Response {
+    let allow = allow_value(methods);
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    {
+        let headers = response.headers_mut();
+        if let Ok(value) = HeaderValue::from_str(&allow) {
+            headers.insert(header::ALLOW, value);
+        }
+        if let Some(origin) = request
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|value| value.to_str().ok())
+            && origins.iter().any(|policy| policy.allows(origin))
+        {
+            if let Ok(value) = HeaderValue::from_str(origin) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+            }
+            headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+            if let Ok(value) = HeaderValue::from_str(&allow) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, value);
+            }
+            if let Some(requested) = request
+                .headers()
+                .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+            {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, requested.clone());
+            }
+            headers.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                HeaderValue::from_static("600"),
+            );
+        }
+    }
+    apply_security_headers(security, false, &mut response);
+    response
+}
+
+/// `308` para a variante canônica do path e, quando pedido, da origem.
+fn canonical_redirect(
+    request: &Request,
+    matcher: &matchit::Router<()>,
+    canonical: Option<&'static str>,
+) -> Option<Response> {
+    if let Some(origin) = canonical {
+        let expected = origin
+            .split_once("://")
+            .map_or(origin, |(_, rest)| rest.split('/').next().unwrap_or(rest));
+        let host = request
+            .uri()
+            .authority()
+            .map(|authority| authority.host().to_owned())
+            .or_else(|| {
+                request
+                    .headers()
+                    .get(header::HOST)
+                    .and_then(|value| value.to_str().ok())
+                    .map(|host| host.split(':').next().unwrap_or(host).to_owned())
+            });
+        if host.is_some_and(|host| !host.eq_ignore_ascii_case(expected)) {
+            return Some(redirect_response(format!(
+                "{origin}{}{}",
+                request.uri().path(),
+                query_suffix(request.uri())
+            )));
+        }
+    }
+    let path = request.uri().path();
+    if path == "/" {
+        return None;
+    }
+    let alternate = match path.strip_suffix('/') {
+        Some(trimmed) if !trimmed.is_empty() && !trimmed.ends_with('/') => trimmed.to_owned(),
+        Some(_) => return None,
+        None => format!("{path}/"),
+    };
+    if matcher.at(path).is_ok() || matcher.at(&alternate).is_err() {
+        return None;
+    }
+    Some(redirect_response(format!(
+        "{alternate}{}",
+        query_suffix(request.uri())
+    )))
+}
+
+/// Query da URI com `?`, quando existe.
+fn query_suffix(uri: &Uri) -> String {
+    uri.query()
+        .map_or(String::new(), |query| format!("?{query}"))
+}
+
+/// `308` para uma localização já validada.
+fn redirect_response(location: String) -> Response {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::PERMANENT_REDIRECT;
+    if let Ok(value) = HeaderValue::from_str(&location) {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
+    response
+}
+
+/// `as` do `Link: rel=preload` derivado da extensão do asset.
+fn preload_as(path: &str) -> &'static str {
+    match path.rsplit('.').next() {
+        Some("js" | "mjs") => "script",
+        Some("css") => "style",
+        Some("png" | "jpg" | "jpeg" | "webp" | "avif" | "gif") => "image",
+        Some("woff" | "woff2") => "font",
+        _ => "fetch",
+    }
+}
+
 /// Valor de `Allow` na ordem canônica, com `HEAD` junto de `GET`.
 fn allow_value(methods: &[Method]) -> String {
-    let mut names: Vec<&str> = Vec::with_capacity(methods.len().saturating_add(1));
+    let mut names: Vec<&str> = Vec::with_capacity(methods.len().saturating_add(3));
     for method in methods {
         names.push(method.as_str());
         if *method == Method::GET {
             names.push("HEAD");
         }
+    }
+    // `OPTIONS` é respondido automaticamente quando a rota não o declara.
+    if !names.contains(&"OPTIONS") {
+        names.push("OPTIONS");
     }
     names.sort_unstable();
     names.dedup();
@@ -1041,7 +1460,13 @@ where
 {
     tokio::time::timeout(duration, future)
         .await
-        .unwrap_or_else(|_| RouteError::LimitExceeded { limit: "duration" }.into_response())
+        .unwrap_or_else(|_| {
+            RouteError::LimitExceeded {
+                limit: "duration",
+                retry_after: None,
+            }
+            .into_response()
+        })
 }
 
 /// Política fixa de asset: conteúdo identificado pelo hash é imutável.
@@ -1432,8 +1857,611 @@ mod tests {
                 .headers()
                 .get(header::ALLOW)
                 .and_then(|v| v.to_str().ok()),
-            Some("POST")
+            Some("OPTIONS, POST")
         );
+    }
+
+    struct CrossOrigin;
+
+    impl Sealed for CrossOrigin {}
+
+    impl RouteSpec for CrossOrigin {
+        const OP: OperationId = OperationId::from_static("cross_origin");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        const ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"]);
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    struct FormRoute;
+
+    impl Sealed for FormRoute {}
+
+    impl RouteSpec for FormRoute {
+        const OP: OperationId = OperationId::from_static("form_item");
+        const METHOD: Method = Method::POST;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::Mutating;
+        const FORM_METHOD: crate::contract::FormMethod =
+            crate::contract::FormMethod::PUT_PATCH_DELETE;
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    async fn echo_method(_params: ItemParams, method: Method) -> http::Response<Body> {
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(method.as_str().to_owned()))
+            .expect("response")
+    }
+
+    #[derive(Clone, Debug, Deserialize)]
+    struct TeapotParams;
+
+    impl<S> FromRequestParts<S> for TeapotParams
+    where
+        S: Send + Sync,
+    {
+        type Rejection = Infallible;
+
+        fn from_request_parts(
+            _parts: &mut Parts,
+            _state: &S,
+        ) -> impl Future<Output = Result<Self, Self::Rejection>> {
+            std::future::ready(Ok(Self))
+        }
+    }
+
+    impl PathParams for TeapotParams {
+        const PATH: &'static str = "/teapot";
+
+        fn to_uri(&self) -> Uri {
+            Uri::from_static("/teapot")
+        }
+    }
+
+    impl Sealed for TeapotParams {}
+
+    struct TeapotRoute;
+
+    impl Sealed for TeapotRoute {}
+
+    impl RouteSpec for TeapotRoute {
+        const OP: OperationId = OperationId::from_static("teapot");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        const CACHE: CachePlan = CachePlan::NO_STORE;
+        type Params = TeapotParams;
+        type Body = ();
+        type Output = crate::teapot::Teapot;
+    }
+
+    async fn teapot_handler(_params: TeapotParams) -> http::Response<crate::contract::BytesBody> {
+        crate::contract::Project::project(crate::teapot::Teapot)
+    }
+
+    struct FixedNonce;
+
+    impl NonceSource for FixedNonce {
+        fn nonce(&self) -> Result<String, RouteError> {
+            Ok("test-nonce".to_owned())
+        }
+    }
+
+    struct PreloadRoute;
+
+    impl Sealed for PreloadRoute {}
+
+    impl RouteSpec for PreloadRoute {
+        const OP: OperationId = OperationId::from_static("preload_page");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        const PRELOAD: &'static [&'static str] = &["/assets/app.js"];
+        const CONTENT_TYPE: &'static str = "text/html; charset=utf-8";
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    async fn html_page(_params: ItemParams) -> http::Response<Body> {
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(Body::from("<p>ok</p>"))
+            .expect("response")
+    }
+
+    struct SpeculationRoute;
+
+    impl Sealed for SpeculationRoute {}
+
+    impl RouteSpec for SpeculationRoute {
+        const OP: OperationId = OperationId::from_static("speculation_page");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        const SPECULATION_RULES: Option<&'static str> = Some("/assets/rules.json");
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    struct DenyAuth;
+
+    impl Authorizer for DenyAuth {
+        fn authorize(&self, _context: &AuthContext<'_>) -> Result<(), RouteError> {
+            Err(RouteError::Unauthenticated)
+        }
+    }
+
+    struct SecureGet;
+
+    impl Sealed for SecureGet {}
+
+    impl RouteSpec for SecureGet {
+        const OP: OperationId = OperationId::from_static("secure_get");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Authenticated;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    struct DenyLimit;
+
+    impl RateLimiter for DenyLimit {
+        fn check(&self, _key: &RateKey<'_>, _policy: RateLimitPolicy) -> Result<(), RouteError> {
+            Err(RouteError::LimitExceeded {
+                limit: "rate",
+                retry_after: None,
+            })
+        }
+    }
+
+    async fn request(app: &App, builder: http::request::Builder) -> Response {
+        request_with(app, builder.body(Body::empty()).expect("request")).await
+    }
+
+    async fn request_with(app: &App, request: Request) -> Response {
+        app.clone()
+            .into_axum()
+            .oneshot(request)
+            .await
+            .expect("response")
+    }
+
+    #[tokio::test]
+    async fn options_is_automatic_with_complete_allow() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<Mutate, _, _>(mutate_item)
+            .finish()
+            .expect("app");
+        let response = request(
+            &app,
+            Request::builder().method(Method::OPTIONS).uri("/items/1"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::ALLOW)
+                .and_then(|v| v.to_str().ok()),
+            Some("OPTIONS, POST")
+        );
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        );
+    }
+
+    #[tokio::test]
+    async fn preflight_answers_only_declared_origin() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<CrossOrigin, _, _>(show_item)
+            .finish()
+            .expect("app");
+        for (origin, expected) in [
+            ("https://api.example", true),
+            ("https://evil.example", false),
+        ] {
+            let response = request(
+                &app,
+                Request::builder()
+                    .method(Method::OPTIONS)
+                    .uri("/items/1")
+                    .header(header::ORIGIN, origin)
+                    .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                    .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "content-type"),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            assert_eq!(
+                response
+                    .headers()
+                    .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+                expected,
+                "{origin}"
+            );
+            if expected {
+                assert_eq!(
+                    response.headers()[header::ACCESS_CONTROL_ALLOW_METHODS],
+                    "GET, HEAD, OPTIONS"
+                );
+                assert_eq!(
+                    response.headers()[header::ACCESS_CONTROL_ALLOW_HEADERS],
+                    "content-type"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn trailing_slash_redirects_permanently() {
+        let response = request(&app(), Request::builder().uri("/items/1/?tab=2")).await;
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(response.headers()[header::LOCATION], "/items/1?tab=2");
+    }
+
+    #[tokio::test]
+    async fn canonical_host_redirects_only_when_asked() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .with_canonical_redirects()
+            .mount::<ItemParams, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let response = request(
+            &app,
+            Request::builder()
+                .uri("/items/1")
+                .header(header::HOST, "www.example.com"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            response.headers()[header::LOCATION],
+            "https://example.com/items/1"
+        );
+        let kept = request(
+            &app,
+            Request::builder()
+                .uri("/items/1")
+                .header(header::HOST, "example.com"),
+        )
+        .await;
+        assert_eq!(kept.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn form_method_override_is_opt_in_and_semantic() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<FormRoute, _, _>(echo_method)
+            .finish()
+            .expect("app");
+        let overridden = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/items/1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("_method=put"))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(overridden.status(), StatusCode::OK);
+        assert_eq!(body_text(overridden).await, "PUT");
+        let multipart = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/items/1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=b",
+                )
+                .body(Body::from(
+                    "--b\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\ndelete\r\n--b--\r\n",
+                ))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(multipart.status(), StatusCode::OK);
+        assert_eq!(body_text(multipart).await, "DELETE");
+        let refused = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/items/1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("_method=get"))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn form_method_stays_post_without_declaration() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<Mutate, _, _>(echo_method_mutate)
+            .finish()
+            .expect("app");
+        let response = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/items/1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("_method=put"))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_text(response).await, "POST");
+    }
+
+    async fn echo_method_mutate(params: ItemParams, method: Method) -> http::Response<Body> {
+        echo_method(params, method).await
+    }
+
+    #[tokio::test]
+    async fn teapot_is_a_normal_route() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<TeapotRoute, _, _>(teapot_handler)
+            .finish()
+            .expect("app");
+        let get = request(&app, Request::builder().uri("/teapot?x=%3Cscript%3E")).await;
+        assert_eq!(get.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(
+            get.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(get.headers()[header::CONTENT_LENGTH], "13");
+        assert_eq!(get.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!get.headers().contains_key(header::LOCATION));
+        assert!(!get.headers().contains_key(header::SET_COOKIE));
+        assert_eq!(body_text(get).await, "I'm a teapot.");
+        let head = request(&app, Request::builder().method(Method::HEAD).uri("/teapot")).await;
+        assert_eq!(head.status(), StatusCode::IM_A_TEAPOT);
+        assert_eq!(head.headers()[header::CONTENT_LENGTH], "13");
+        assert_eq!(body_text(head).await, "");
+        let post = request(&app, Request::builder().method(Method::POST).uri("/teapot")).await;
+        assert_eq!(post.status(), StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(post.headers()[header::ALLOW], "GET, HEAD, OPTIONS");
+        let missing = request(&app, Request::builder().uri("/missing")).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let options = request(
+            &app,
+            Request::builder().method(Method::OPTIONS).uri("/teapot"),
+        )
+        .await;
+        assert_eq!(options.status(), StatusCode::NO_CONTENT);
+        assert_eq!(options.headers()[header::ALLOW], "GET, HEAD, OPTIONS");
+    }
+
+    #[tokio::test]
+    async fn unauthorized_carries_www_authenticate() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .with_authorizer(Arc::new(DenyAuth))
+            .with_auth_challenge("Bearer realm=\"api\"")
+            .mount::<SecureGet, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers()[header::WWW_AUTHENTICATE],
+            "Bearer realm=\"api\""
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_after_comes_from_policy() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .with_rate_limit(
+                RateLimitPolicy::new(1, 1).with_retry_after(std::time::Duration::from_secs(7)),
+                Arc::new(DenyLimit),
+            )
+            .mount::<ItemParams, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "7");
+    }
+
+    #[tokio::test]
+    async fn service_worker_is_revalidated() {
+        let asset = crate::asset::Asset::new(
+            "self.addEventListener('install', () => {});",
+            "text/javascript",
+            None,
+        )
+        .expect("asset");
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<ItemParams, _, _>(show_item)
+            .service_worker(asset)
+            .finish()
+            .expect("app");
+        let router = app.into_axum();
+        let first = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/sw.js")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(first.headers()[header::CACHE_CONTROL], "no-cache");
+        assert_eq!(first.headers()[header::CONTENT_TYPE], "text/javascript");
+        let etag = first.headers()[header::ETAG].clone();
+        let second = router
+            .oneshot(
+                Request::builder()
+                    .uri("/sw.js")
+                    .header(header::IF_NONE_MATCH, etag)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(second.status(), StatusCode::NOT_MODIFIED);
+    }
+
+    #[tokio::test]
+    async fn preload_link_only_for_static_asset() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .with_nonce_source(Arc::new(FixedNonce))
+            .assets("/assets", asset_manifest())
+            .mount::<PreloadRoute, _, _>(html_page)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::LINK],
+            "</assets/app.js>; rel=preload; as=script"
+        );
+    }
+
+    #[tokio::test]
+    async fn speculation_rules_header_is_declared() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<SpeculationRoute, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        assert_eq!(
+            response.headers()["speculation-rules"],
+            "\"/assets/rules.json\""
+        );
+    }
+
+    #[tokio::test]
+    async fn response_headers_are_written_once() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<ItemParams, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        for name in [
+            header::CONTENT_TYPE,
+            header::CACHE_CONTROL,
+            header::ETAG,
+            header::X_CONTENT_TYPE_OPTIONS,
+            header::CONTENT_SECURITY_POLICY,
+            header::REFERRER_POLICY,
+            header::VARY,
+        ] {
+            assert!(
+                response.headers().get_all(&name).iter().count() <= 1,
+                "{name} escrito duas vezes"
+            );
+        }
+    }
+
+    #[test]
+    fn method_properties_are_single_source() {
+        assert!(MethodProperties::of(&Method::GET).safe);
+        assert!(MethodProperties::of(&Method::OPTIONS).safe);
+        assert!(!MethodProperties::of(&Method::POST).safe);
+        assert!(MethodProperties::of(&Method::PUT).idempotent);
+        assert!(!MethodProperties::of(&Method::POST).idempotent);
+    }
+
+    #[tokio::test]
+    async fn special_files_are_served_from_registry() {
+        let app = Routes::new()
+            .with_canonical_origin("https://example.com")
+            .mount::<ItemParams, _, _>(show_item)
+            .special(crate::special::SpecialFile::robots())
+            .special(crate::special::SpecialFile::sitemap())
+            .finish()
+            .expect("app");
+        let robots = request(&app, Request::builder().uri("/robots.txt")).await;
+        assert_eq!(robots.status(), StatusCode::OK);
+        assert_eq!(
+            robots.headers()[header::CONTENT_TYPE],
+            "text/plain; charset=utf-8"
+        );
+        assert_eq!(
+            robots.headers()[header::CACHE_CONTROL],
+            "public, max-age=300"
+        );
+        let etag = robots.headers()[header::ETAG].clone();
+        let text = body_text(robots).await;
+        assert!(text.contains("User-agent: *"));
+        assert!(text.contains("Sitemap: https://example.com/sitemap.xml"));
+        let head = request(
+            &app,
+            Request::builder().method(Method::HEAD).uri("/robots.txt"),
+        )
+        .await;
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(body_text(head).await, "");
+        let revalidated = request(
+            &app,
+            Request::builder()
+                .uri("/robots.txt")
+                .header(header::IF_NONE_MATCH, etag),
+        )
+        .await;
+        assert_eq!(revalidated.status(), StatusCode::NOT_MODIFIED);
+        let options = request(
+            &app,
+            Request::builder()
+                .method(Method::OPTIONS)
+                .uri("/robots.txt"),
+        )
+        .await;
+        assert_eq!(options.status(), StatusCode::NO_CONTENT);
+        assert_eq!(options.headers()[header::ALLOW], "GET, HEAD, OPTIONS");
+        let missing = request(&app, Request::builder().uri("/.well-known/unknown.json")).await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn duplicate_special_path_fails_boot() {
+        let result = Routes::new()
+            .mount::<ItemParams, _, _>(show_item)
+            .special(crate::special::SpecialFile::declared(
+                crate::special::SpecialPath::LlmsTxt,
+                "a",
+            ))
+            .special(crate::special::SpecialFile::declared(
+                crate::special::SpecialPath::LlmsTxt,
+                "b",
+            ))
+            .finish();
+        assert!(matches!(result, Err(RouteError::UnsafeManifest { .. })));
     }
 
     #[tokio::test]
@@ -2126,6 +3154,7 @@ mod tests {
     async fn csrf_exemption_skips_validation_with_declared_origin() {
         let app = Routes::new()
             .with_authorizer(Arc::new(AllowAll))
+            .with_auth_challenge("Bearer realm=\"test\"")
             .with_csrf(CsrfConfig::new(CSRF_SECRET.to_vec(), "__Host-session"))
             .with_canonical_origin("https://api.example")
             .mount::<SecureMutate, _, _>(mutate_item)
@@ -2144,6 +3173,7 @@ mod tests {
     async fn unexempted_mutation_without_token_is_rejected() {
         let app = Routes::new()
             .with_authorizer(Arc::new(AllowAll))
+            .with_auth_challenge("Bearer realm=\"test\"")
             .with_csrf(CsrfConfig::new(CSRF_SECRET.to_vec(), "__Host-session"))
             .with_canonical_origin("https://api.example")
             .mount::<StrictMutate, _, _>(mutate_item)

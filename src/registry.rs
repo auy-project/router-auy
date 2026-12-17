@@ -8,8 +8,8 @@ use std::sync::Arc;
 use http::Method;
 
 use crate::contract::{
-    AuthRequirement, Budget, CsrfRoute, EffectClass, OperationId, OriginPolicy, PathParams,
-    RouteSpec, Visibility,
+    AuthRequirement, Budget, CsrfRoute, EffectClass, FormMethod, MethodProperties, OperationId,
+    OriginPolicy, PathParams, RouteSpec, Visibility,
 };
 use crate::error::RouteError;
 use crate::policy::ResponsePolicy;
@@ -28,6 +28,10 @@ pub struct RouteEntry {
     csrf: CsrfRoute,
     timeout: Option<std::time::Duration>,
     head_static: bool,
+    form_method: FormMethod,
+    preload: &'static [&'static str],
+    speculation_rules: Option<&'static str>,
+    indexable: bool,
 }
 
 impl RouteEntry {
@@ -50,6 +54,10 @@ impl RouteEntry {
             policy,
             timeout: R::TIMEOUT,
             head_static: R::HEAD_STATIC,
+            form_method: R::FORM_METHOD,
+            preload: R::PRELOAD,
+            speculation_rules: R::SPECULATION_RULES,
+            indexable: R::INDEXABLE,
         })
     }
 
@@ -118,12 +126,36 @@ impl RouteEntry {
     pub const fn head_static(&self) -> bool {
         self.head_static
     }
+
+    /// Métodos aceitos via `_method` de formulário.
+    #[must_use]
+    pub const fn form_method(&self) -> FormMethod {
+        self.form_method
+    }
+
+    /// Recursos a pré-carregar com `Link: rel=preload`.
+    #[must_use]
+    pub const fn preload(&self) -> &'static [&'static str] {
+        self.preload
+    }
+
+    /// Caminho do JSON de Speculation Rules, quando declarado.
+    #[must_use]
+    pub const fn speculation_rules(&self) -> Option<&'static str> {
+        self.speculation_rules
+    }
+
+    /// Se a operação pode aparecer no sitemap.
+    #[must_use]
+    pub const fn indexable(&self) -> bool {
+        self.indexable
+    }
 }
 
 /// Regras cruzadas que só o par (spec, política) revela.
 fn validate_cross_fields<R: RouteSpec>(policy: &ResponsePolicy) -> Result<(), RouteError> {
     let op = R::OP;
-    let safe = matches!(R::METHOD, Method::GET | Method::HEAD | Method::OPTIONS);
+    let safe = MethodProperties::of(&R::METHOD).safe;
     if safe && !matches!(R::EFFECT, EffectClass::ReadOnly) {
         return Err(RouteError::PolicyMismatch {
             op,
@@ -158,6 +190,34 @@ fn validate_cross_fields<R: RouteSpec>(policy: &ResponsePolicy) -> Result<(), Ro
         return Err(RouteError::PolicyMismatch {
             op,
             reason: "HEAD estático exige ETag ou Last-Modified",
+        });
+    }
+    if R::SPECULATION_RULES.is_some() && R::AUTH == AuthRequirement::Authenticated {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "Speculation Rules não vale em operação autenticada",
+        });
+    }
+    if let Some(path) = R::SPECULATION_RULES
+        && (!path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#']))
+    {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "Speculation Rules exige caminho interno",
+        });
+    }
+    for path in R::PRELOAD {
+        if !path.starts_with('/') || path.starts_with("//") || path.contains(['?', '#']) {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "preload exige caminho interno",
+            });
+        }
+    }
+    if R::INDEXABLE && R::METHOD != Method::GET {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "sitemap só projeta operações GET",
         });
     }
     if let Some(reason) = R::CSRF.reason() {
