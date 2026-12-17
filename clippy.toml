@@ -1,0 +1,76 @@
+# Valores das lints (os níveis estão em `Cargo.toml` → `[workspace.lints]`).
+#
+# `msrv` é o contrato (`rust-version`), não o pin: com ele o clippy não sugere API mais nova
+# que a 1.92.
+msrv = "1.92"
+
+absolute-paths-allowed-crates = ["std", "core", "alloc", "crate"]
+absolute-paths-max-segments = 3
+
+cognitive-complexity-threshold = 15
+type-complexity-threshold = 150
+too-many-arguments-threshold = 5
+excessive-nesting-threshold = 5
+max-fn-params-bools = 1
+struct-field-name-threshold = 3
+enum-variant-size-threshold = 128
+pass-by-value-size-limit = 128
+array-size-threshold = 4096
+stack-size-threshold = 65536
+future-size-threshold = 8192
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-expect-in-consts = false
+
+disallowed-names = ["foo", "baz", "quux", "tmp", "thing", "stuff", "misc", ".."]
+
+doc-valid-idents = [
+  "html",
+  "HTML",
+  "CSS",
+  "WCAG",
+  "DOM",
+  "ARIA",
+  "SVG",
+  "JSON",
+  "ETag",
+  "URL",
+  "URI",
+  "srcset",
+  "oklch",
+  "BCP-47",
+  "CLDR",
+  "TOML",
+  "MSRV",
+  "AIOA",
+  "SSR",
+  "AST",
+  "CSRF",
+  "CSP",
+  "PII",
+  "ID",
+  "TTI",
+  "..",
+]
+
+# Ordem de iteração não determinística = bytes diferentes para a mesma view (ETag instável).
+disallowed-types = [
+  "std::collections::HashMap",
+  "std::collections::HashSet",
+  "std::collections::LinkedList",
+  "alloc::collections::LinkedList",
+]
+
+# O crate não lê relógio nem ambiente: golden sem horário, configuração entra por dado.
+disallowed-methods = [
+  "std::time::SystemTime::now",
+  "std::time::Instant::now",
+  "std::env::var",
+  "std::env::var_os",
+  "std::env::vars",
+  "std::env::vars_os",
+]
