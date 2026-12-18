@@ -4,7 +4,21 @@ O `fire-test` é a prova de consumo: um servidor mínimo escrito à mão que já
 HTTP que o router deve possuir. A integração vale quando o mesmo comportamento observável passa a vir
 do `router-auy`, com os achados de `04` §2.6 fechados e sem regressão.
 
-## 1. Estado de partida
+## Estado atual
+
+- O servidor do `fire-test` roda sobre `Routes::new(state)` e `App::serve`; `into_axum` fica como
+  escape explícito, não como caminho do servidor. `App::serve` fornece
+  `ConnectInfo<SocketAddr>`; o `fire-test` ainda não declara proxies confiáveis.
+- Busca, formulário e echo usam `Ctx<R>`; `route!` cobre método, efeito, corpo e saída; `params!`
+  gera os paths estáticos.
+- `fire-test/tools/caddy/check.sh` sobe Caddy em Docker (rede do host, `:26680` pass-through e
+  `:26681` com `encode zstd gzip`) e verifica corpo, `ETag`/`304`, `HEAD`, `Range`, gzip, zstd,
+  `Vary`, `404`/`405`, `nosniff` e CSP.
+- `fire-test/tools/browser/check.js` compara a pintura com o original em três viewports (RMSE 0
+  fora a deriva de data documentada).
+- Pendente: matriz de paridade formal, benchmark antes/depois e os números de `P9`.
+
+## 1. Estado de partida (histórico)
 
 Conhecido por [`../design/04-tres-frentes-e-fire-test.md`](../design/04-tres-frentes-e-fire-test.md):
 

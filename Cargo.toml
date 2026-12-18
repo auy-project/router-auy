@@ -10,7 +10,7 @@ resolver = "3"
 
 [features]
 default = ["axum-adapter", "serve"]
-axum-adapter = ["dep:axum", "dep:matchit", "dep:tokio"]
+axum-adapter = ["dep:axum", "dep:matchit", "dep:tokio", "dep:tower"]
 serve = ["axum-adapter", "axum/tokio", "tokio/net"]
 
 [dependencies]
@@ -28,6 +28,7 @@ sha2 = "0.10"
 subtle = "2"
 matchit = { version = "0.8", optional = true }
 tokio = { version = "1", optional = true, features = ["time", "sync"] }
+tower = { version = "0.5", optional = true }
 thiserror = "2"
 
 [dev-dependencies]

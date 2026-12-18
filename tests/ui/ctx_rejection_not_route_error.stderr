@@ -1,0 +1,25 @@
+error[E0277]: the trait bound `RouteError: std::convert::From<!>` is not satisfied
+  --> tests/ui/ctx_rejection_not_route_error.rs:54:24
+   |
+54 |     assert_extractor::<Ctx<Spec>>();
+   |                        ^^^^^^^^^ the trait `std::convert::From<!>` is not implemented for `RouteError`
+   |
+help: the trait `FromRequest<S>` is conditionally implemented for `Ctx<R>`
+  --> src/adapter.rs
+   |
+   | / impl<S, R> FromRequest<S> for Ctx<R>
+   | | where
+   | |     S: Send + Sync,
+   | |     R: RouteSpec,
+   | |     R::Params: FromRequestParts<S>,
+   | |     <R::Params as FromRequestParts<S>>::Rejection: Into<RouteError>,
+   | |____________________________________________________----------------^
+   |                                                      |
+   |                                                      unsatisfied requirement introduced here: `<<Spec as RouteSpec>::Params as FromRequestParts<()>>::Rejection: Into<RouteError>`
+   = note: required for `!` to implement `Into<RouteError>`
+   = note: required for `Ctx<Spec>` to implement `FromRequest<()>`
+note: required by a bound in `assert_extractor`
+  --> tests/ui/ctx_rejection_not_route_error.rs:51:24
+   |
+51 | fn assert_extractor<T: axum::extract::FromRequest<()>>() {}
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `assert_extractor`

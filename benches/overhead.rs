@@ -100,7 +100,7 @@ fn main() {
         .nth(1)
         .and_then(|value| value.parse().ok())
         .unwrap_or(20_000);
-    let app = Routes::new()
+    let app = Routes::default()
         .mount::<ItemParams, _, _>(handler)
         .finish()
         .expect("app");

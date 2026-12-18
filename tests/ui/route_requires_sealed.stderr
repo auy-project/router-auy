@@ -1,0 +1,16 @@
+error[E0277]: the trait bound `Params: router_auy::contract::sealed::Sealed` is not satisfied
+  --> tests/ui/route_requires_sealed.rs:14:20
+   |
+14 | router_auy::route!(Params, "show");
+   |                    ^^^^^^ unsatisfied trait bound
+   |
+help: the trait `router_auy::contract::sealed::Sealed` is not implemented for `Params`
+  --> tests/ui/route_requires_sealed.rs:4:1
+   |
+ 4 | struct Params;
+   | ^^^^^^^^^^^^^
+note: required by a bound in `RouteSpec`
+  --> src/contract.rs
+   |
+   | pub trait RouteSpec: sealed::Sealed + Sized {
+   |                      ^^^^^^^^^^^^^^ required by this bound in `RouteSpec`

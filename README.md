@@ -41,6 +41,33 @@ pub fn mount<R: RouteSpec, H, T>(routes: Routes<S>, handler: H) -> Routes<S>;
 pub fn link<R: RouteSpec>(params: &R::Params) -> Result<axum::http::Uri, RouteError>;
 ```
 
+## Ergonomia
+
+`Routes::new(state)` guarda o estado do composition root; `finish()` devolve
+`App<()>`, que serve por `App::serve(listener)` ou `Service`. `assets("/", ...)`
+monta na raiz.
+
+```rust
+use router_auy::adapter::{Ctx, RouteResult};
+
+async fn search(ctx: Ctx<SearchParams>) -> RouteResult {
+    let query = ctx.query::<Query>().await?;
+    // ...
+}
+
+let app = Routes::new(state)
+    .mount::<SearchParams, _, _>(search)
+    .finish();
+```
+
+`get_route!` cobre `GET` estático; `route!` completa um tipo de parâmetros
+existente e aceita método, auth, efeito, corpo, saída, content type e constantes
+extras. `RouteResult<T>` é `Result<T, RouteError>`.
+
+`Ctx<R>` é o extractor tipado, sempre o último argumento: params, headers,
+método, URI e cookie. `query`, `json`, `form`, `bytes`, `nonce` e `client_ip`
+consomem o restante da requisição.
+
 ## Invariantes
 
 `route.typed.params` · `route.registry.closed` · `route.link.typed` · `route.headers.canonical` (`Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`, `frame-ancestors`) · `route.cookie.scoped` (`__Host-`, `HttpOnly`, `Secure`, `SameSite`, valor nunca escolhido pelo request) · `route.validation.before_effect` · `route.no_path_compiler` · `route.conditional.before_use_case` (`If-None-Match`/`HEAD` → `304` sem banco).

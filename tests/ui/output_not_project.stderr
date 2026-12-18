@@ -7,22 +7,15 @@ error[E0277]: `String` não é uma saída projetável
    = help: the trait `Project` is not implemented for `String`
    = note: devolva `http::Response<B>` ou implemente `Project` para o seu tipo
 help: the following other types implement trait `Project`
-  --> src/contract.rs
+  --> src/teapot.rs
    |
-   | / impl<B> Project for http::Response<B>
-   | | where
-   | |     B: Body<Data = Bytes> + Send + 'static,
-   | |___________________________________________^ `Response<B>`
+   | impl Project for Teapot {
+   | ^^^^^^^^^^^^^^^^^^^^^^^ `Teapot`
    |
   ::: src/redirect.rs
    |
-   |   impl Project for Redirect {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^^^ `Redirect`
-   |
-  ::: src/teapot.rs
-   |
-   |   impl Project for Teapot {
-   |   ^^^^^^^^^^^^^^^^^^^^^^^ `Teapot`
+   | impl Project for Redirect {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^ `Redirect`
 note: required by a bound in `router_auy::contract::RouteSpec::Output`
   --> src/contract.rs
    |

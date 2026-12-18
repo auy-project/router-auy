@@ -68,7 +68,7 @@ async fn mutate(_params: ItemParams) -> http::Response<Body> {
 }
 
 fn app() -> crate::adapter::App {
-    Routes::new()
+    Routes::default()
         .with_csrf(CsrfConfig::new(
             b"0123456789abcdef0123456789abcdef".to_vec(),
             "__Host-session",

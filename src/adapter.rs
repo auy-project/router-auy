@@ -4,19 +4,25 @@
 //! porta de autorização e projeta a resposta. Nenhuma camada global decide acesso.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use tower::Service;
 
 use axum::Router;
-use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, OriginalUri, Request, State};
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, Form, FromRequest, FromRequestParts, Json, OriginalUri, Query,
+    Request, State,
+};
 use axum::handler::Handler;
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header, uri::Authority};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodFilter, get, on};
 use http_body::{Body as _, Frame, SizeHint};
+use serde::de::DeserializeOwned;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::asset::{AssetKey, AssetSource, decode_path};
@@ -84,6 +90,142 @@ where
                 reason: "nonce ausente na requisição",
             },
         ))
+    }
+}
+
+/// Resultado de um handler com o erro do contrato.
+pub type RouteResult<T = Response> = Result<T, RouteError>;
+
+/// Contexto tipado de uma operação.
+///
+/// Reúne os parâmetros já validados, os metadados da requisição e o corpo ainda
+/// não consumido. É um extractor: deve ser o último argumento do handler.
+pub struct Ctx<R>
+where
+    R: RouteSpec,
+{
+    params: R::Params,
+    parts: Parts,
+    body: axum::body::Body,
+}
+
+impl<R> Ctx<R>
+where
+    R: RouteSpec,
+{
+    /// Parâmetros de path já extraídos.
+    #[must_use]
+    pub fn params(&self) -> &R::Params {
+        &self.params
+    }
+
+    /// Headers da requisição.
+    #[must_use]
+    pub fn headers(&self) -> &HeaderMap {
+        &self.parts.headers
+    }
+
+    /// Método da requisição.
+    #[must_use]
+    pub fn method(&self) -> &Method {
+        &self.parts.method
+    }
+
+    /// URI da requisição.
+    #[must_use]
+    pub fn uri(&self) -> &Uri {
+        &self.parts.uri
+    }
+
+    /// Valor de um cookie do request, sem decodificação.
+    #[must_use]
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        crate::policy::cookie_value(&self.parts.headers, name)
+    }
+
+    /// Query string tipada.
+    pub async fn query<T>(&mut self) -> Result<T, RouteError>
+    where
+        T: DeserializeOwned,
+    {
+        let Query(query) = Query::<T>::from_request_parts(&mut self.parts, &())
+            .await
+            .map_err(|_| RouteError::InvalidRequest {
+                reason: "query inválida",
+            })?;
+        Ok(query)
+    }
+
+    /// Corpo JSON tipado.
+    pub async fn json<T>(self) -> Result<T, RouteError>
+    where
+        T: DeserializeOwned,
+    {
+        let request = Request::from_parts(self.parts, self.body);
+        let Json(value) = Json::<T>::from_request(request, &()).await.map_err(|_| {
+            RouteError::InvalidRequest {
+                reason: "json inválido",
+            }
+        })?;
+        Ok(value)
+    }
+
+    /// Corpo de formulário tipado.
+    pub async fn form<T>(self) -> Result<T, RouteError>
+    where
+        T: DeserializeOwned,
+    {
+        let request = Request::from_parts(self.parts, self.body);
+        let Form(value) = Form::<T>::from_request(request, &()).await.map_err(|_| {
+            RouteError::InvalidRequest {
+                reason: "formulário inválido",
+            }
+        })?;
+        Ok(value)
+    }
+
+    /// Corpo cru.
+    pub async fn bytes(self) -> Result<bytes::Bytes, RouteError> {
+        let request = Request::from_parts(self.parts, self.body);
+        axum::body::Bytes::from_request(request, &())
+            .await
+            .map_err(|_| RouteError::InvalidRequest {
+                reason: "corpo inválido",
+            })
+    }
+
+    /// Nonce da CSP desta resposta.
+    pub async fn nonce(&mut self) -> Result<String, RouteError> {
+        let CspNonce(nonce) = CspNonce::from_request_parts(&mut self.parts, &()).await?;
+        Ok(nonce)
+    }
+
+    /// IP derivado da cadeia confiável.
+    pub async fn client_ip(&mut self) -> Result<Option<IpAddr>, RouteError> {
+        let ClientIp(ip) = ClientIp::from_request_parts(&mut self.parts, &()).await?;
+        Ok(ip)
+    }
+}
+
+impl<S, R> FromRequest<S> for Ctx<R>
+where
+    S: Send + Sync,
+    R: RouteSpec,
+    R::Params: FromRequestParts<S>,
+    <R::Params as FromRequestParts<S>>::Rejection: Into<RouteError>,
+{
+    type Rejection = RouteError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let (mut parts, body) = request.into_parts();
+        let params = R::Params::from_request_parts(&mut parts, state)
+            .await
+            .map_err(Into::into)?;
+        Ok(Self {
+            params,
+            parts,
+            body,
+        })
     }
 }
 
@@ -188,7 +330,7 @@ impl IntoResponse for RouteError {
         };
         let status = self.status();
         let envelope = self.envelope();
-        let mut response = (status, axum::Json(envelope)).into_response();
+        let mut response = (status, Json(envelope)).into_response();
         if let Some(retry_after) = retry_after
             && let Ok(value) = HeaderValue::from_str(&retry_after.as_secs().max(1).to_string())
         {
@@ -226,20 +368,41 @@ impl<S> App<S> {
     }
 }
 
+impl Service<Request> for App<()> {
+    type Response = Response;
+    type Error = Infallible;
+    type Future = <Router<()> as Service<Request>>::Future;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        <Router<()> as Service<Request>>::poll_ready(&mut self.router, cx)
+    }
+
+    fn call(&mut self, request: Request) -> Self::Future {
+        <Router<()> as Service<Request>>::call(&mut self.router, request)
+    }
+}
+
 impl App<()> {
     /// Serve o app em um listener já aberto.
     ///
     /// Caminho sancionado para expor a aplicação: nenhuma camada é adicionada
-    /// além das que [`Routes`] montou.
+    /// além das que [`Routes`] montou. O IP do par chega como
+    /// `ConnectInfo<SocketAddr>`, base de `TrustedProxies` e `IpPolicySet`.
     #[cfg(feature = "serve")]
     pub async fn serve(self, listener: tokio::net::TcpListener) -> std::io::Result<()> {
-        axum::serve(listener, self.router).await
+        axum::serve(
+            listener,
+            self.router
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
     }
 }
 
 /// Builder de rotas.
 pub struct Routes<S = ()> {
     router: Router<S>,
+    state: S,
     entries: Vec<RouteEntry>,
     matcher: matchit::Router<()>,
     paths: BTreeSet<&'static str>,
@@ -264,12 +427,13 @@ pub struct Routes<S = ()> {
     mounted: bool,
 }
 
-impl<S> Default for Routes<S>
+impl<S> Routes<S>
 where
     S: Clone + Send + Sync + 'static,
 {
-    fn default() -> Self {
+    fn base(state: S) -> Self {
         Self {
+            state,
             router: Router::new(),
             entries: Vec::new(),
             matcher: matchit::Router::new(),
@@ -295,13 +459,17 @@ where
             mounted: false,
         }
     }
+
+    /// Começa vazio com o estado que os handlers recebem.
+    #[must_use]
+    pub fn new(state: S) -> Self {
+        Self::base(state)
+    }
 }
 
-impl Routes<()> {
-    /// Começa vazio.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+impl Default for Routes<()> {
+    fn default() -> Self {
+        Self::base(())
     }
 }
 
@@ -622,10 +790,11 @@ impl<S> Routes<S> {
 
     /// Monta uma superfície de assets estáticos sob `prefix`.
     ///
-    /// `prefix` começa com `/` e não termina com `/`; a chave é o caminho decodificado
-    /// sob ele. A política é fixa: `GET`/`HEAD`, `ETag` do conteúdo, cache imutável,
-    /// `Range` de uma faixa, sem cookie e sem autoridade. Assets não entram no registry
-    /// de operações porque não têm handler, autoridade nem orçamento.
+    /// `prefix` começa com `/` e não termina com `/`, exceto `/`, que monta na raiz;
+    /// a chave é o caminho decodificado sob ele. A política é fixa: `GET`/`HEAD`,
+    /// `ETag` do conteúdo, cache imutável, `Range` de uma faixa, sem cookie e sem
+    /// autoridade. Assets não entram no registry de operações porque não têm
+    /// handler, autoridade nem orçamento.
     ///
     /// Como [`Routes::mount`], chamar `assets` fecha a configuração do app.
     pub fn assets(mut self, prefix: &'static str, source: impl AssetSource) -> Self
@@ -633,17 +802,27 @@ impl<S> Routes<S> {
         S: Clone + Send + Sync + 'static,
     {
         self.mounted = true;
-        if !prefix.starts_with('/')
-            || prefix == "/"
-            || prefix.ends_with('/')
-            || prefix.contains(['{', '}', '*', '%', '\\'])
-        {
-            self.errors.push(RouteError::InvalidRequest {
-                reason: "prefixo de asset inválido",
-            });
-            return self;
-        }
-        let pattern = format!("{prefix}/{{*path}}");
+        let prefix = match prefix {
+            "/" => "",
+            prefix
+                if prefix.starts_with('/')
+                    && !prefix.ends_with('/')
+                    && !prefix.contains(['{', '}', '*', '%', '\\']) =>
+            {
+                prefix
+            }
+            _ => {
+                self.errors.push(RouteError::InvalidRequest {
+                    reason: "prefixo de asset inválido",
+                });
+                return self;
+            }
+        };
+        let pattern = if prefix.is_empty() {
+            String::from("/{*path}")
+        } else {
+            format!("{prefix}/{{*path}}")
+        };
         if self.matcher.insert(pattern.as_str(), ()).is_err() {
             let mut with = OperationId::from_static("asset_mount");
             for (owner_path, op) in &self.path_owners {
@@ -735,7 +914,7 @@ impl<S> Routes<S> {
         clippy::too_many_lines,
         reason = "finish valida o manifesto inteiro num único ponto"
     )]
-    pub fn finish(mut self) -> Result<App<S>, RouteError>
+    pub fn finish(mut self) -> Result<App<()>, RouteError>
     where
         S: Clone + Send + Sync + 'static,
     {
@@ -797,10 +976,18 @@ impl<S> Routes<S> {
             });
         }
         if let Some(origin) = self.canonical_origin {
-            let valid = origin.starts_with("https://")
-                || origin.starts_with("http://localhost")
-                || origin.starts_with("http://127.0.0.1");
-            if !valid || origin.ends_with('/') {
+            let valid = canonical_parts(origin).is_some_and(|(scheme, authority)| {
+                let default = default_port(scheme);
+                split_host_port(authority, default).is_some_and(|(host, _)| match scheme {
+                    "https" => true,
+                    "http" => {
+                        host.eq_ignore_ascii_case("localhost")
+                            || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+                    }
+                    _ => false,
+                })
+            });
+            if !valid {
                 return Err(RouteError::UnsafeManifest {
                     reason: "origem canônica inválida",
                 });
@@ -995,7 +1182,10 @@ impl<S> Routes<S> {
             },
         ));
 
-        Ok(App { router, registry })
+        Ok(App {
+            router: router.with_state(self.state),
+            registry,
+        })
     }
 }
 
@@ -1310,21 +1500,17 @@ fn canonical_redirect(
     canonical: Option<&'static str>,
 ) -> Option<Response> {
     if let Some(origin) = canonical {
-        let expected = origin
-            .split_once("://")
-            .map_or(origin, |(_, rest)| rest.split('/').next().unwrap_or(rest));
-        let host = request
+        let actual = request
             .uri()
             .authority()
-            .map(|authority| authority.host().to_owned())
+            .map(Authority::as_str)
             .or_else(|| {
                 request
                     .headers()
                     .get(header::HOST)
                     .and_then(|value| value.to_str().ok())
-                    .map(|host| host.split(':').next().unwrap_or(host).to_owned())
             });
-        if host.is_some_and(|host| !host.eq_ignore_ascii_case(expected)) {
+        if actual.is_some_and(|actual| !origin_matches(origin, actual)) {
             return Some(redirect_response(format!(
                 "{origin}{}{}",
                 request.uri().path(),
@@ -1348,6 +1534,73 @@ fn canonical_redirect(
         "{alternate}{}",
         query_suffix(request.uri())
     )))
+}
+
+fn canonical_parts(origin: &str) -> Option<(&str, &str)> {
+    let (scheme, rest) = origin.split_once("://")?;
+    if rest.is_empty() || rest.contains(['/', '?', '#']) {
+        return None;
+    }
+    Some((scheme, rest))
+}
+
+fn default_port(scheme: &str) -> Option<u16> {
+    match scheme {
+        "http" => Some(80),
+        "https" => Some(443),
+        _ => None,
+    }
+}
+
+fn split_host_port(value: &str, default: Option<u16>) -> Option<(&str, Option<u16>)> {
+    let value = value.trim();
+    if value.is_empty() || value.contains('@') {
+        return None;
+    }
+    let (host, port) = if let Some(rest) = value.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        let port = match after {
+            "" => None,
+            after => Some(after.strip_prefix(':')?),
+        };
+        (host, port)
+    } else if let Some((host, port)) = value.rsplit_once(':') {
+        if host.contains(':') {
+            return None;
+        }
+        (host, Some(port))
+    } else {
+        (value, None)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = match port {
+        Some(port) => Some(port.parse::<u16>().ok()?),
+        None => None,
+    };
+    Some((host, port.filter(|port| Some(*port) != default)))
+}
+
+fn origin_matches(origin: &str, actual: &str) -> bool {
+    let Some((scheme, expected)) = canonical_parts(origin) else {
+        return false;
+    };
+    let default = default_port(scheme);
+    let Some((expected_host, expected_port)) = split_host_port(expected, default) else {
+        return false;
+    };
+    let Some((actual_host, actual_port)) = split_host_port(actual, default) else {
+        return false;
+    };
+    host_eq(expected_host, actual_host) && expected_port == actual_port
+}
+
+fn host_eq(left: &str, right: &str) -> bool {
+    match (left.parse::<IpAddr>(), right.parse::<IpAddr>()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => left.eq_ignore_ascii_case(right),
+    }
 }
 
 /// Query da URI com `?`, quando existe.
@@ -1762,10 +2015,169 @@ mod tests {
     }
 
     fn app() -> App {
-        Routes::new()
+        Routes::default()
             .mount::<ItemParams, _, _>(show_item)
             .finish()
             .expect("app")
+    }
+
+    #[derive(Clone, Default)]
+    struct Counter(Arc<AtomicUsize>);
+
+    #[derive(Clone, Debug, Deserialize)]
+    struct CountParams;
+
+    impl<S> FromRequestParts<S> for CountParams
+    where
+        S: Send + Sync,
+    {
+        type Rejection = Infallible;
+
+        fn from_request_parts(
+            _parts: &mut Parts,
+            _state: &S,
+        ) -> impl Future<Output = Result<Self, Self::Rejection>> {
+            std::future::ready(Ok(Self))
+        }
+    }
+
+    impl PathParams for CountParams {
+        const PATH: &'static str = "/count";
+
+        fn to_uri(&self) -> Uri {
+            Uri::from_static("/count")
+        }
+    }
+
+    impl Sealed for CountParams {}
+
+    impl RouteSpec for CountParams {
+        const OP: OperationId = OperationId::from_static("count");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        type Params = Self;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    async fn count(State(counter): State<Counter>) -> http::Response<Body> {
+        counter.0.fetch_add(1, Ordering::SeqCst);
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .body(Body::from("1"))
+            .expect("response")
+    }
+
+    #[tokio::test]
+    async fn stateful_app_is_built_with_state() {
+        let counter = Counter::default();
+        let app = Routes::new(counter.clone())
+            .mount::<CountParams, _, _>(count)
+            .finish()
+            .expect("app");
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/count")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(counter.0.load(Ordering::SeqCst), 1);
+    }
+
+    crate::get_route! {
+        /// Rota gerada pela macro mínima.
+        #[derive(Clone, Debug, Deserialize)]
+        MacroParams, "/macro", "macro.route"
+    }
+
+    async fn macro_route(_params: MacroParams) -> Response {
+        (StatusCode::OK, "ok").into_response()
+    }
+
+    #[tokio::test]
+    async fn get_route_macro_declares_the_contract() {
+        let app = Routes::default()
+            .mount::<MacroParams, _, _>(macro_route)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/macro")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_text(response).await, "ok");
+    }
+
+    crate::params!(CtxParams, "/ctx");
+
+    crate::route! {
+        CtxParams, "ctx.route";
+        method: Method::POST,
+        auth: AuthRequirement::Public,
+        effect: EffectClass::Mutating,
+        body: (),
+        output: Response,
+        content_type: "application/json";
+    }
+
+    async fn ctx_route(mut ctx: Ctx<CtxParams>) -> RouteResult<Response> {
+        let method = ctx.method().clone();
+        let cookie = ctx.cookie("__Host-session").unwrap_or("none").to_owned();
+        let query: BTreeMap<String, String> = ctx.query().await?;
+        let body: serde_json::Value = ctx.json().await?;
+        Ok((
+            StatusCode::OK,
+            format!("{method} {} {} {cookie}", query["x"], body["a"]),
+        )
+            .into_response())
+    }
+
+    #[tokio::test]
+    async fn ctx_bundles_params_query_body_and_metadata() {
+        let app = Routes::default()
+            .with_canonical_origin("https://example.com")
+            .mount::<CtxParams, _, _>(ctx_route)
+            .finish()
+            .expect("app");
+        let response = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ctx?x=1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::COOKIE, "__Host-session=abc; other=1")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"a":2}"#))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(body_text(response).await, "POST 1 2 abc");
+    }
+
+    #[tokio::test]
+    async fn ctx_maps_malformed_json_to_route_error() {
+        let app = Routes::default()
+            .with_canonical_origin("https://example.com")
+            .mount::<CtxParams, _, _>(ctx_route)
+            .finish()
+            .expect("app");
+        let response = request_with(
+            &app,
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ctx?x=1")
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{"))
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let envelope = body_text(response).await;
+        assert!(envelope.contains("json inválido"), "{envelope}");
     }
 
     async fn body_text(response: Response) -> String {
@@ -1835,7 +2247,7 @@ mod tests {
 
     #[tokio::test]
     async fn method_not_allowed_keeps_allow() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<Mutate, _, _>(mutate_item)
             .finish()
@@ -2040,7 +2452,7 @@ mod tests {
 
     #[tokio::test]
     async fn options_is_automatic_with_complete_allow() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<Mutate, _, _>(mutate_item)
             .finish()
@@ -2067,7 +2479,7 @@ mod tests {
 
     #[tokio::test]
     async fn preflight_answers_only_declared_origin() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<CrossOrigin, _, _>(show_item)
             .finish()
@@ -2116,7 +2528,7 @@ mod tests {
 
     #[tokio::test]
     async fn canonical_host_redirects_only_when_asked() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .with_canonical_redirects()
             .mount::<ItemParams, _, _>(show_item)
@@ -2142,11 +2554,88 @@ mod tests {
         )
         .await;
         assert_eq!(kept.status(), StatusCode::OK);
+
+        let ported = Routes::default()
+            .with_canonical_origin("http://127.0.0.1:26600")
+            .with_canonical_redirects()
+            .mount::<ItemParams, _, _>(show_item)
+            .finish()
+            .expect("app");
+        let kept = request(
+            &ported,
+            Request::builder()
+                .uri("/items/1")
+                .header(header::HOST, "127.0.0.1:26600"),
+        )
+        .await;
+        assert_eq!(kept.status(), StatusCode::OK);
+        let redirected = request(
+            &ported,
+            Request::builder()
+                .uri("/items/1")
+                .header(header::HOST, "127.0.0.1:9999"),
+        )
+        .await;
+        assert_eq!(redirected.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            redirected.headers()[header::LOCATION],
+            "http://127.0.0.1:26600/items/1"
+        );
+    }
+
+    #[tokio::test]
+    async fn canonical_origin_normalizes_default_port_and_case() {
+        let app = Routes::<()>::default()
+            .with_canonical_origin("https://example.com")
+            .with_canonical_redirects()
+            .mount::<ItemParams, _, _>(show_item)
+            .finish()
+            .expect("app");
+        for host in ["example.com:443", "EXAMPLE.COM:443"] {
+            let kept = request(
+                &app,
+                Request::builder()
+                    .uri("/items/1")
+                    .header(header::HOST, host),
+            )
+            .await;
+            assert_eq!(kept.status(), StatusCode::OK, "{host}");
+        }
+        let redirected = request(
+            &app,
+            Request::builder()
+                .uri("/items/1")
+                .header(header::HOST, "example.com:444"),
+        )
+        .await;
+        assert_eq!(redirected.status(), StatusCode::PERMANENT_REDIRECT);
+        assert_eq!(
+            redirected.headers()[header::LOCATION],
+            "https://example.com/items/1"
+        );
+    }
+
+    #[test]
+    fn canonical_origin_rejects_path_and_lookalike_host() {
+        for origin in [
+            "https://example.com/",
+            "https://example.com/path",
+            "http://localhost.evil.test",
+            "https://user@example.com",
+        ] {
+            let result = Routes::<()>::default()
+                .with_canonical_origin(origin)
+                .finish();
+            assert!(
+                matches!(result, Err(RouteError::UnsafeManifest { .. })),
+                "{origin}"
+            );
+        }
     }
 
     #[tokio::test]
     async fn form_method_override_is_opt_in_and_semantic() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<FormRoute, _, _>(echo_method)
             .finish()
@@ -2198,7 +2687,7 @@ mod tests {
 
     #[tokio::test]
     async fn form_method_stays_post_without_declaration() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<Mutate, _, _>(echo_method_mutate)
             .finish()
@@ -2224,7 +2713,7 @@ mod tests {
 
     #[tokio::test]
     async fn teapot_is_a_normal_route() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<TeapotRoute, _, _>(teapot_handler)
             .finish()
@@ -2260,7 +2749,7 @@ mod tests {
 
     #[tokio::test]
     async fn unauthorized_carries_www_authenticate() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .with_authorizer(Arc::new(DenyAuth))
             .with_auth_challenge("Bearer realm=\"api\"")
@@ -2277,7 +2766,7 @@ mod tests {
 
     #[tokio::test]
     async fn retry_after_comes_from_policy() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .with_rate_limit(
                 RateLimitPolicy::new(1, 1).with_retry_after(std::time::Duration::from_secs(7)),
@@ -2299,7 +2788,7 @@ mod tests {
             None,
         )
         .expect("asset");
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<ItemParams, _, _>(show_item)
             .service_worker(asset)
@@ -2335,7 +2824,7 @@ mod tests {
 
     #[tokio::test]
     async fn preload_link_only_for_static_asset() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .with_nonce_source(Arc::new(FixedNonce))
             .assets("/assets", asset_manifest())
@@ -2352,7 +2841,7 @@ mod tests {
 
     #[tokio::test]
     async fn speculation_rules_header_is_declared() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<SpeculationRoute, _, _>(show_item)
             .finish()
@@ -2366,7 +2855,7 @@ mod tests {
 
     #[tokio::test]
     async fn response_headers_are_written_once() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<ItemParams, _, _>(show_item)
             .finish()
@@ -2399,7 +2888,7 @@ mod tests {
 
     #[tokio::test]
     async fn special_files_are_served_from_registry() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<ItemParams, _, _>(show_item)
             .special(crate::special::SpecialFile::robots())
@@ -2450,7 +2939,7 @@ mod tests {
 
     #[tokio::test]
     async fn duplicate_special_path_fails_boot() {
-        let result = Routes::new()
+        let result = Routes::<()>::default()
             .mount::<ItemParams, _, _>(show_item)
             .special(crate::special::SpecialFile::declared(
                 crate::special::SpecialPath::LlmsTxt,
@@ -2480,7 +2969,9 @@ mod tests {
             type Output = http::Response<Body>;
         }
 
-        let result = Routes::new().mount::<Secured, _, _>(show_item).finish();
+        let result = Routes::<()>::default()
+            .mount::<Secured, _, _>(show_item)
+            .finish();
         assert!(matches!(result, Err(RouteError::UnsafeManifest { .. })));
     }
 
@@ -2537,7 +3028,7 @@ mod tests {
                 .body(Body::from("nope"))
                 .expect("response")
         }
-        let app = Routes::new()
+        let app = Routes::default()
             .mount::<ItemParams, _, _>(missing)
             .finish()
             .expect("app");
@@ -2578,7 +3069,7 @@ mod tests {
                 .body(Body::empty())
                 .expect("response")
         }
-        let app = Routes::new()
+        let app = Routes::default()
             .mount::<ItemParams, _, _>(with_cookie)
             .finish()
             .expect("app");
@@ -2598,7 +3089,7 @@ mod tests {
 
     #[tokio::test]
     async fn etag_is_per_url_and_304_keeps_baseline_headers() {
-        let app = Routes::new()
+        let app = Routes::default()
             .mount::<PublicParams, _, _>(public_item)
             .finish()
             .expect("app");
@@ -2665,7 +3156,7 @@ mod tests {
                     .expect("response")
             }
         };
-        let app = Routes::new()
+        let app = Routes::default()
             .mount::<PublicParams, _, _>(handler)
             .finish()
             .expect("app");
@@ -2749,7 +3240,7 @@ mod tests {
 
     #[tokio::test]
     async fn event_budget_ends_the_body() {
-        let app = Routes::new()
+        let app = Routes::default()
             .mount::<StreamingParams, _, _>(stream_one)
             .finish()
             .expect("app");
@@ -2770,6 +3261,75 @@ mod tests {
         assert!(error.to_string().contains("limite"));
     }
 
+    #[cfg(feature = "serve")]
+    #[tokio::test]
+    async fn serve_exposes_peer_ip() {
+        #[derive(Clone, Debug, Deserialize)]
+        struct PeerParams;
+
+        impl<S> FromRequestParts<S> for PeerParams
+        where
+            S: Send + Sync,
+        {
+            type Rejection = Infallible;
+
+            fn from_request_parts(
+                _parts: &mut Parts,
+                _state: &S,
+            ) -> impl Future<Output = Result<Self, Self::Rejection>> {
+                std::future::ready(Ok(Self))
+            }
+        }
+
+        impl PathParams for PeerParams {
+            const PATH: &'static str = "/peer";
+
+            fn to_uri(&self) -> Uri {
+                Uri::from_static("/peer")
+            }
+        }
+
+        impl Sealed for PeerParams {}
+
+        impl RouteSpec for PeerParams {
+            const OP: OperationId = OperationId::from_static("peer.ip");
+            const METHOD: Method = Method::GET;
+            const AUTH: AuthRequirement = AuthRequirement::Public;
+            const EFFECT: EffectClass = EffectClass::ReadOnly;
+            type Params = Self;
+            type Body = ();
+            type Output = Response;
+        }
+
+        async fn peer(ClientIp(ip): ClientIp) -> Response {
+            ip.map_or_else(|| "none".to_owned(), |ip| ip.to_string())
+                .into_response()
+        }
+
+        let app = Routes::default()
+            .mount::<PeerParams, _, _>(peer)
+            .finish()
+            .expect("app");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(app.serve(listener));
+        let response = tokio::task::spawn_blocking(move || {
+            use std::io::{Read as _, Write as _};
+            let mut stream = std::net::TcpStream::connect(addr).expect("connect");
+            stream
+                .write_all(b"GET /peer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .expect("write");
+            let mut out = String::new();
+            stream.read_to_string(&mut out).expect("read");
+            out
+        })
+        .await
+        .expect("client");
+        assert!(response.ends_with("127.0.0.1"), "{response}");
+        server.abort();
+    }
     #[tokio::test]
     async fn conflicting_route_names_the_owner() {
         #[derive(Clone, Debug, Deserialize)]
@@ -2816,7 +3376,7 @@ mod tests {
                 .expect("response")
         }
 
-        let result = Routes::new()
+        let result = Routes::<()>::default()
             .mount::<ItemParams, _, _>(show_item)
             .mount::<OtherParams, _, _>(other_item)
             .finish();
@@ -2867,7 +3427,7 @@ mod tests {
                     .expect("response")
             }
         };
-        let app = Routes::new()
+        let app = Routes::default()
             .with_confirmation(Arc::new(TestLedger(decision)))
             .mount::<Consequential, _, _>(handler)
             .finish()
@@ -2890,7 +3450,7 @@ mod tests {
 
     #[tokio::test]
     async fn consequential_without_ledger_is_rejected_at_boot() {
-        let result = Routes::new()
+        let result = Routes::<()>::default()
             .mount::<Consequential, _, _>(show_item)
             .finish();
         assert!(matches!(result, Err(RouteError::UnsafeManifest { .. })));
@@ -2933,7 +3493,7 @@ mod tests {
     }
 
     fn asset_app() -> Routes {
-        Routes::new()
+        Routes::default()
             .mount::<StreamingParams, _, _>(stream_one)
             .assets("/assets", asset_manifest())
     }
@@ -2973,6 +3533,43 @@ mod tests {
                 .and_then(|v| v.to_str().ok()),
             Some("6")
         );
+    }
+
+    #[tokio::test]
+    async fn asset_mount_at_root_serves_decoded_keys() {
+        let app = Routes::<()>::default()
+            .mount::<StreamingParams, _, _>(stream_one)
+            .assets("/", asset_manifest())
+            .finish()
+            .expect("app");
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/css/app.css")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok()),
+            Some("text/css")
+        );
+        let traversal = app
+            .oneshot(
+                Request::builder()
+                    .uri("/%2e%2e/secret")
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(traversal.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -3152,7 +3749,7 @@ mod tests {
 
     #[tokio::test]
     async fn csrf_exemption_skips_validation_with_declared_origin() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_authorizer(Arc::new(AllowAll))
             .with_auth_challenge("Bearer realm=\"test\"")
             .with_csrf(CsrfConfig::new(CSRF_SECRET.to_vec(), "__Host-session"))
@@ -3171,7 +3768,7 @@ mod tests {
 
     #[tokio::test]
     async fn unexempted_mutation_without_token_is_rejected() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_authorizer(Arc::new(AllowAll))
             .with_auth_challenge("Bearer realm=\"test\"")
             .with_csrf(CsrfConfig::new(CSRF_SECRET.to_vec(), "__Host-session"))
@@ -3190,7 +3787,7 @@ mod tests {
 
     #[tokio::test]
     async fn authenticated_mutation_requires_csrf_at_boot() {
-        let result = Routes::new()
+        let result = Routes::<()>::default()
             .with_authorizer(Arc::new(AllowAll))
             .mount::<StrictMutate, _, _>(mutate_item)
             .finish();
@@ -3199,7 +3796,7 @@ mod tests {
 
     #[tokio::test]
     async fn security_headers_cover_route_and_fallback() {
-        let app = Routes::new()
+        let app = Routes::default()
             .with_canonical_origin("https://example.com")
             .mount::<ItemParams, _, _>(show_item)
             .finish()
