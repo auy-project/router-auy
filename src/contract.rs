@@ -711,36 +711,47 @@ impl Csp {
 
     /// Serializa o header com o nonce e as origens que podem embutir.
     ///
-    /// Fonte já validada no boot; o nonce é validado pelo adaptador. Diretiva
-    /// vazia vira `'none'`, como no resto do stack.
+    /// Fonte já validada no boot; o nonce é validado pelo adaptador. Fonte com
+    /// `{nonce}` é omitida quando não há nonce. Diretiva sem fonte emitida vira
+    /// `'none'`, como no resto do stack.
     #[must_use]
     pub fn header(self, nonce: Option<&str>, ancestors: &str) -> String {
         let mut out = String::with_capacity(256);
-        let nonce = nonce.unwrap_or_default();
         for (index, (name, sources)) in self.directives.iter().enumerate() {
             if index > 0 {
                 out.push_str("; ");
             }
             out.push_str(name);
-            if sources.is_empty() {
-                out.push_str(" 'none'");
-                continue;
-            }
+            let mut emitted = false;
             for source in *sources {
-                out.push(' ');
-                if let Some((before, after)) = source.split_once(Self::NONCE) {
-                    out.push_str(before);
-                    out.push_str(nonce);
-                    out.push_str(after);
-                } else {
-                    out.push_str(source);
-                }
+                let pushed = push_csp_source(&mut out, source, nonce);
+                emitted |= pushed;
+            }
+            if !emitted {
+                out.push_str(" 'none'");
             }
         }
         out.push_str("; frame-ancestors ");
         out.push_str(ancestors);
         out
     }
+}
+
+/// Acrescenta uma fonte à diretiva; devolve se algo foi emitido.
+fn push_csp_source(out: &mut String, source: &str, nonce: Option<&str>) -> bool {
+    if let Some((before, after)) = source.split_once(Csp::NONCE) {
+        let Some(nonce) = nonce else {
+            return false;
+        };
+        out.push(' ');
+        out.push_str(before);
+        out.push_str(nonce);
+        out.push_str(after);
+        return true;
+    }
+    out.push(' ');
+    out.push_str(source);
+    true
 }
 
 /// Especificação de uma operação.

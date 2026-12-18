@@ -764,11 +764,11 @@ impl<S> Routes<S> {
                 {
                     return with_auth_challenge(error.into_response(), auth_challenge);
                 }
-                apply_security_headers(
-                    &security,
-                    entry.policy().content_type().starts_with("text/html"),
-                    &mut response,
-                );
+                let document = response
+                    .headers()
+                    .get(header::CONTENT_TYPE)
+                    .is_some_and(|value| value.as_bytes().starts_with(b"text/html"));
+                apply_security_headers(&security, document, &mut response);
                 let mut response = with_auth_challenge(response, auth_challenge);
                 if response.status().is_success()
                     && let Some(rules) = entry.speculation_rules()
@@ -1101,6 +1101,7 @@ impl<S> Routes<S> {
 
         let security = Arc::new(self.security.to_headers(self.canonical_origin));
         let fallback_security = Arc::clone(&security);
+        let cors_origins = Arc::clone(&origins_by_path);
         let preflight_origins = Arc::clone(&origins_by_path);
         let router = router
             .fallback(move |_request: Request| {
@@ -1155,16 +1156,29 @@ impl<S> Routes<S> {
         let matcher = Arc::new(self.matcher);
         let canonical = self.canonical_origin.filter(|_| self.canonical_redirects);
         let middleware_preloads = preloads;
+        let middleware_origins = cors_origins;
         let router = router.layer(axum::middleware::from_fn(
             move |request: Request, next: axum::middleware::Next| {
                 let matcher = Arc::clone(&matcher);
                 let preloads = Arc::clone(&middleware_preloads);
+                let origins = Arc::clone(&middleware_origins);
                 async move {
                     let path = request.uri().path().to_owned();
+                    let origin = request.headers().get(header::ORIGIN).cloned();
                     if let Some(response) = canonical_redirect(&request, &matcher, canonical) {
                         return response;
                     }
                     let mut response = next.run(request).await;
+                    if let Some(origin) = origin
+                        && let Ok(origin_text) = origin.to_str()
+                        && let Ok(matched) = origins.at(&path)
+                    {
+                        cors_headers(
+                            response.headers_mut(),
+                            matched.value.as_slice(),
+                            origin_text,
+                        );
+                    }
                     if response.status().is_success()
                         && response
                             .headers()
@@ -1647,6 +1661,44 @@ fn allow_value(methods: &[Method]) -> String {
     names.dedup();
     names.join(", ")
 }
+/// Acrescenta um token a `Vary` sem duplicar o que já está declarado.
+fn append_vary(headers: &mut HeaderMap, token: &str) {
+    let already = headers.get_all(header::VARY).iter().any(|value| {
+        value.to_str().is_ok_and(|text| {
+            text.split(',')
+                .any(|item| item.trim().eq_ignore_ascii_case(token))
+        })
+    });
+    if already {
+        return;
+    }
+    match headers
+        .get(header::VARY)
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(current) => {
+            if let Ok(value) = HeaderValue::from_str(&format!("{current}, {token}")) {
+                headers.insert(header::VARY, value);
+            }
+        }
+        None => {
+            if let Ok(value) = HeaderValue::from_str(token) {
+                headers.insert(header::VARY, value);
+            }
+        }
+    }
+}
+
+/// Emite CORS para origem declarada e registra que a resposta varia por `Origin`.
+fn cors_headers(headers: &mut HeaderMap, origins: &[OriginPolicy], origin: &str) {
+    let allowed = origins.iter().any(|policy| policy.allows(origin));
+    if let (true, Ok(value)) = (allowed, HeaderValue::from_str(origin)) {
+        headers
+            .entry(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+            .or_insert(value);
+    }
+    append_vary(headers, "Origin");
+}
 
 fn pre_conditional(
     entry: &RouteEntry,
@@ -1672,20 +1724,34 @@ fn response_nonce(
     entry: &RouteEntry,
     nonce_source: Option<&Arc<dyn NonceSource>>,
 ) -> Result<Option<String>, Response> {
-    if entry.policy().handler_cache() || !entry.policy().content_type().starts_with("text/html") {
-        return Ok(None);
-    }
-    let Some(source) = nonce_source else {
-        return Err(RouteError::UnsafeManifest {
-            reason: "HTML sem fonte de nonce",
+    if !entry.policy().handler_cache() {
+        if !entry.policy().content_type().starts_with("text/html") {
+            return Ok(None);
         }
-        .into_response());
-    };
-    source
-        .nonce()
-        .map(Some)
-        .map_err(IntoResponse::into_response)
+        let Some(source) = nonce_source else {
+            return Err(RouteError::UnsafeManifest {
+                reason: "HTML sem fonte de nonce",
+            }
+            .into_response());
+        };
+        return source
+            .nonce()
+            .map(Some)
+            .map_err(IntoResponse::into_response);
+    }
+    // Com `HANDLER_CACHE` o tipo real só é conhecido depois do handler: o nonce
+    // é oferecido ao handler quando existe fonte, e a CSP degrada sem ele.
+    nonce_source.map_or_else(
+        || Ok(None),
+        |source| {
+            source
+                .nonce()
+                .map(Some)
+                .map_err(IntoResponse::into_response)
+        },
+    )
 }
+
 /// Segura o permit até o último frame e aplica o orçamento de eventos.
 fn bound_response(
     response: Response,
@@ -2012,6 +2078,31 @@ mod tests {
 
     async fn mutate_item(_params: ItemParams) -> http::Response<Body> {
         show_item(ItemParams { id: "1".to_owned() }).await
+    }
+
+    struct HandlerHtml;
+
+    impl Sealed for HandlerHtml {}
+
+    impl RouteSpec for HandlerHtml {
+        const OP: OperationId = OperationId::from_static("handler_html");
+        const METHOD: Method = Method::GET;
+        const AUTH: AuthRequirement = AuthRequirement::Public;
+        const EFFECT: EffectClass = EffectClass::ReadOnly;
+        const CACHE: CachePlan = CachePlan::PRIVATE;
+        const HANDLER_CACHE: bool = true;
+        const CONTENT_TYPE: &'static str = "application/octet-stream";
+        type Params = ItemParams;
+        type Body = ();
+        type Output = http::Response<Body>;
+    }
+
+    async fn handler_html(_params: ItemParams) -> http::Response<Body> {
+        http::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .body(Body::from("<p>ok</p>"))
+            .expect("response")
     }
 
     fn app() -> App {
@@ -2517,6 +2608,63 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn cors_headers_cover_the_actual_response() {
+        let app = Routes::default()
+            .with_canonical_origin("https://example.com")
+            .mount::<CrossOrigin, _, _>(show_item)
+            .finish()
+            .expect("app");
+        for (origin, allowed) in [
+            ("https://api.example", true),
+            ("https://evil.example", false),
+        ] {
+            let response = request(
+                &app,
+                Request::builder()
+                    .uri("/items/1")
+                    .header(header::ORIGIN, origin),
+            )
+            .await;
+            assert_eq!(
+                response
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .and_then(|value| value.to_str().ok()),
+                allowed.then_some(origin),
+                "{origin}"
+            );
+            assert!(
+                response
+                    .headers()
+                    .get_all(header::VARY)
+                    .iter()
+                    .any(|value| value
+                        .to_str()
+                        .is_ok_and(|text| text.split(',').any(|item| item.trim() == "Origin"))),
+                "{origin}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn handler_cache_html_still_receives_csp() {
+        let app = Routes::default()
+            .with_nonce_source(Arc::new(FixedNonce))
+            .mount::<HandlerHtml, _, _>(handler_html)
+            .finish()
+            .expect("app");
+        let response = request(&app, Request::builder().uri("/items/1")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let csp = response
+            .headers()
+            .get(header::CONTENT_SECURITY_POLICY)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        assert!(csp.contains("script-src"), "{csp}");
+        assert!(csp.contains("nonce-test-nonce"), "{csp}");
     }
 
     #[tokio::test]

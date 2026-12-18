@@ -354,7 +354,10 @@ impl ResponsePolicy {
     /// Aplica headers de base, de representação e o CSP da resposta.
     ///
     /// `validator` é o mesmo valor usado na decisão condicional: o `ETag`
-    /// emitido nunca diverge do `ETag` comparado.
+    /// emitido nunca diverge do `ETag` comparado. O CSP é decidido pelo
+    /// `Content-Type` real da resposta, não pelo tipo declarado: um handler com
+    /// `HANDLER_CACHE` pode servir HTML declarando outro tipo. Com
+    /// `HANDLER_CACHE`, um CSP já definido pelo handler é preservado.
     pub fn apply<B>(
         &self,
         response: &mut Response<B>,
@@ -376,22 +379,37 @@ impl ResponsePolicy {
                 reason: "Set-Cookie em resposta pública",
             });
         }
-        if self.content_type.starts_with("text/html") && !self.handler_cache {
-            let nonce = nonce.ok_or(RouteError::PolicyMismatch {
-                op: self.op,
-                reason: "resposta HTML exige nonce de CSP",
-            })?;
-            if !valid_nonce(nonce) {
+        let document = response
+            .headers()
+            .get(CONTENT_TYPE)
+            .is_some_and(|value| value.as_bytes().starts_with(b"text/html"));
+        if document {
+            if let Some(nonce) = nonce
+                && !valid_nonce(nonce)
+            {
                 return Err(RouteError::PolicyMismatch {
                     op: self.op,
                     reason: "nonce de CSP inválido",
                 });
             }
-            let csp = self.csp.header(Some(nonce), &self.ancestors);
-            response.headers_mut().insert(
-                header::CONTENT_SECURITY_POLICY,
-                header_value(self.op, &csp)?,
-            );
+            if !self.handler_cache && nonce.is_none() {
+                return Err(RouteError::PolicyMismatch {
+                    op: self.op,
+                    reason: "resposta HTML exige nonce de CSP",
+                });
+            }
+            let csp = self.csp.header(nonce, &self.ancestors);
+            let value = header_value(self.op, &csp)?;
+            if self.handler_cache {
+                response
+                    .headers_mut()
+                    .entry(header::CONTENT_SECURITY_POLICY)
+                    .or_insert(value);
+            } else {
+                response
+                    .headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, value);
+            }
         }
         validate_set_cookie(response.headers(), self.cookie, self.op)
     }
