@@ -1,6 +1,6 @@
-# Operação e publicação — `router-auy` `0.2.0`
+# Operação e publicação — `router-auy` `0.2.1`
 
-**Estado:** `0.2.0` preparado, tag `v0.2.0` pendente, nenhum upload realizado nesta sessão. O
+**Estado:** `0.2.1` preparado, tag `v0.2.1` pendente, nenhum upload realizado nesta sessão. O
 consumidor declara apenas `router-auy`; `router-auy-macros` é o companion que contém o parser e o
 codegen em módulo privado, publicado antes da superfície e nunca recomendado como dependência
 direta. `commons-auy 0.1.1` já está no registry.
@@ -48,7 +48,7 @@ exceção explícita, não como config versionada.
 ## 3. Tag
 
 ```sh
-git tag -a v0.2.0 -m v0.2.0 && git push origin v0.2.0
+git tag -a v0.2.1 -m v0.2.1 && git push origin v0.2.1
 ```
 
 A tag protegida `v*` dispara o job de publicação do CI. Não publique localmente a mesma tag: isso
@@ -63,7 +63,7 @@ cargo publish -p router-auy-macros --locked
 cargo publish -p router-auy --locked
 ```
 
-Se o upload falhar no meio, corrija e publique versão nova; não reescreva `0.2.0`.
+Se o upload falhar no meio, corrija e publique versão nova; não reescreva `0.2.1`.
 
 ## 5. Owners de release
 
@@ -82,7 +82,7 @@ deleção nem substituto de correção.
 
 - Publicar sem `cargo package --list`, `cargo package`, `--dry-run`, changelog fechado e árvore
   limpa; `--allow-dirty` só em ensaio local com intenção declarada.
-- Reutilizar `0.2.0` para corrigir conteúdo, ou incrementar PATCH para quebra de API.
+- Reutilizar `0.2.1` para corrigir conteúdo, ou incrementar PATCH para quebra de API.
 - Publicar `router-auy` antes de `router-auy-macros` estar no registry.
 - Apresentar o companion de macros como dependência recomendada ao consumidor.
 - Editar `index.json`, golden ou sidecar à mão.

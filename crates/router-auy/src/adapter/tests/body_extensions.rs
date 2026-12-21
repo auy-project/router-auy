@@ -1,6 +1,5 @@
 //! Extensões de corpo: stream público e decoder fornecido pelo consumidor.
 
-use futures_util::StreamExt as _;
 use http_body_util::{BodyExt as _, Limited};
 
 use super::*;

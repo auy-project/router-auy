@@ -6,7 +6,7 @@ description: >
   budgeted middleware, deterministic error envelopes, and canonical asset versions.
   Load when writing, reviewing, or migrating router-auy code.
 category: rust
-version: "0.2.0"
+version: "0.2.1"
 tags: [rust, axum, routing, cache, assets]
 license: "MIT OR Apache-2.0"
 ---
@@ -14,7 +14,7 @@ license: "MIT OR Apache-2.0"
 # router-auy — uso correto
 
 Use quando escrever, revisar ou migrar código Rust que declara rotas com `router-auy`. O alvo é
-código que compila contra a API real de `0.2.0` e preserva o modelo de manifesto fechado.
+código que compila contra a API real de `0.2.1` e preserva o modelo de manifesto fechado.
 
 ## Autoridade
 
@@ -22,7 +22,7 @@ código que compila contra a API real de `0.2.0` e preserva o modelo de manifest
 autoral e nunca normativa. Em conflito, `MODULE.md` e o rustdoc vencem. O único sinal de prontidão é
 `./tools/verify.sh` (`--json` imprime o catálogo; `--strict` promove `not_run` a falha).
 
-`0.2.0` não foi publicada e quebra com `0.1.0`. `get_route!`, `route!` e `params!` não existem.
+`0.2.1` não foi publicada; a quebra com `0.1.0` veio em `0.2.0`. `get_route!`, `route!` e `params!` não existem.
 `mount` e `mount_raw` existem apenas como costuras `doc(hidden)` da macro e de testes. Declare só
 `router-auy` no consumidor: `router-auy-macros` é companion interno.
 
@@ -58,7 +58,8 @@ registro.
 5. `RouteSpec::{Params, Query, Body, Output}` são tipos associados obrigatórios. Impl manual
    declara `type Query = ();`.
 6. Leitura tipada por `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.params()`,
-   `ctx.queries(name)`, `ctx.extension::<T>()`. Não há `parts_mut` nem mapa mutável.
+   `ctx.queries(name)`, `ctx.state::<S>()`, `ctx.header("name")`, `ctx.extension::<T>()`. Não há
+   `parts_mut` nem mapa mutável.
 7. Middleware roda depois de origem/IP/rate limit/CSRF, `_method`, autoridade, confirmação e do
    atalho `304`; sob `timeout` e `max_concurrent`; antes da decodificação e do handler.
 8. `#[app(middleware = [...])]` é global; `#[route(..., middleware = [...])]` é da rota. Path
@@ -70,7 +71,8 @@ registro.
 12. Opções de resposta pertencem a `#[route]`: `cache`, `last_modified`, `handler_cache`,
     `head_static`, `content_type`, `vary`, `cookie = session("name")`, `form_method`, `csp`,
     `preload`, `indexable`, `origins`, `cors_credentials`, `cors_expose`, `budget`, `timeout`.
-13. Estado do app: `ctx.extension::<State<S>>()`. Sem extractor paralelo ou singleton global.
+13. Estado do app: `ctx.state::<S>()`; tipo divergente devolve `None`. Sem extractor paralelo ou
+    singleton global.
 14. `Forwarded` vem antes de `X-Forwarded-For`, da direita para a esquerda, só atrás de proxy
     confiável. `X-Forwarded-Host`/`Proto` nunca são usados; origem canônica é configuração.
 15. CORS vem de `OriginPolicy` (`origins = [...]`, `cors_credentials`, `cors_expose`). Preflight de
@@ -92,7 +94,7 @@ use router_auy::prelude::*;
 struct Search;
 
 async fn search(_: Ctx<Search>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 #[app]
@@ -100,6 +102,10 @@ fn app() -> Result<App, RouteError> {
     scope! { state: (), routes: [Search] }
 }
 ```
+
+`response::{empty, text, html}` constroem `Response<Body>` (`200 OK`; `text`/`html` fixam o
+`Content-Type` UTF-8). Sem `handler_cache`, a política da rota continua dona do `Content-Type`.
+Saída tipada continua via `output = T` e `Project` (devolva `T`, não `Response`).
 
 ## Capturas tipadas
 
@@ -126,9 +132,9 @@ struct Filter { page: Option<u32> }
 struct ItemView { value: u32 }
 
 impl Project for ItemView {
-    type Body = axum::body::Body;
-    fn project(self) -> axum::response::Response<axum::body::Body> {
-        axum::response::Response::new(axum::body::Body::from(self.value.to_string()))
+    type Body = Body;
+    fn project(self) -> Response<Body> {
+        response::text(self.value.to_string())
     }
 }
 
@@ -183,7 +189,6 @@ same-origin não segura.
 ## Middleware
 
 ```rust
-use axum::extract::Request;
 use router_auy::prelude::*;
 
 #[middleware]
@@ -261,4 +266,5 @@ adaptador, os testes de hardening. `pkg.check` e `pkg.dry_run` seguem `not_run` 
 `MODULE.md` · `USAGE.md` · `llms.txt` · `llms-full.txt` · `CHANGELOG.md` ·
 `docs/adr/0004-superficie-v2-atributos.md` · `docs/adr/0006-hardening-das-referencias-externas.md` ·
 `docs/adr/0007-validacao-declarativa-de-entrada-e-saida.md` ·
-`docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md`
+`docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md` ·
+`docs/adr/0016-superficie-de-consumo-sem-axum.md`

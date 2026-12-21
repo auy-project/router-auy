@@ -4,7 +4,8 @@
 > requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino
 > ou autoridade.
 
-Versão `0.2.0`, não publicada, com quebra total em relação a `0.1.0`. Rust 1.92+ (edition 2024).
+Versão `0.2.1`, não publicada; a quebra total em relação a `0.1.0` veio em `0.2.0`. Rust 1.92+
+(edition 2024).
 O consumidor declara só `router-auy`; `router-auy-macros` é companion interno com parser/codegen.
 Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md` vence.
 
@@ -21,6 +22,7 @@ Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md` vence.
 - [Cabeçalhos de proxy, CORS, digest e consumidor](docs/adr/0009-cabecalhos-de-proxy-cors-digest-e-consumidor.md)
 - [Hash de invalidação para cache longo](docs/adr/0014-hash-de-invalidacao-para-cache-longo.md)
 - [Corpo em stream e decoder extensível](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md)
+- [Superfície de consumo sem axum](docs/adr/0016-superficie-de-consumo-sem-axum.md)
 
 ## Fatos canônicos
 
@@ -40,7 +42,7 @@ Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md` vence.
   atalho `304`; sob `timeout`/`max_concurrent`; antes da decodificação e do handler.
 - `#[route(..., body = T, query = Q, output = T)]` valida a entrada antes do handler e projeta a
   saída com `Project`. Leia com `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.params()`,
-  `ctx.queries(name)` e `ctx.extension::<T>()`.
+  `ctx.queries(name)`, `ctx.state::<S>()`, `ctx.header("name")` e `ctx.extension::<T>()`.
 - Opções de `#[route]`: `handler`, `middleware`, `auth`, `effect`, `body`, `query`, `output`,
   `body_decoder`, `budget`, `timeout`, `cache`, `last_modified`, `handler_cache`, `head_static`,
   `content_type`, `vary`, `cookie`, `form_method`, `csp`, `preload`, `indexable`, `origins`,
@@ -60,8 +62,15 @@ Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md` vence.
 - `AssetVersion::from_bytes`/`Asset::new` calculam o SHA-256 no router; `Asset::versioned_url()`
   gera `?v=`. Sem versão, `CachePlan::public` e `cache = public(...)` limitam a 86400 s; com hash,
   `CachePlan::asset` permite 1 ano imutável. URL divergente é `404`.
-- `Ctx::body_stream()` entrega frames; `multipart` é feature opcional com `FromMultipart`,
-  `decode::<T>` e `field_error`. O limite efetivo é `BUDGET.body_bytes`, não os 2 MB do axum.
+- `response::{empty, text, html}` constroem `Response<Body>` (`200 OK`); sem `handler_cache`, a
+  política da rota continua dona do `Content-Type`. Saída tipada continua via `output = T`
+  (`Project`). O prelude exporta `App`, `Body`, `BodyStream`, `Ctx`, `Request`, `Response`,
+  `RouteResult`, `Routes`, `RouteError`, `BodyDecoder`, `BodyFuture`, `RequestBody`, `response`,
+  `Bytes`, `Parts`, `HeaderMap`, `HeaderName`, `HeaderValue`, `Method`, `StatusCode`, `Uri`,
+  `Deserialize` e as macros.
+- `Ctx::body_stream()` entrega `BodyStream` com `.next().await`; `multipart` é feature opcional com
+  `FromMultipart`, `decode::<T>`, `field_error`, `MultipartStream`, `Field` e `MultipartError`. O
+  limite efetivo é `BUDGET.body_bytes`, não o limite padrão do adaptador.
 - `Routes::assets`, `special(SpecialFile)` e `service_worker(Asset)` montam manifestos fechados;
   `SpecialPath` é allowlist e `/sw.js` é revalidado, nunca imutável.
 - `untrusted_file(bytes, DetectedType::from_bytes(...)?, name)` é o único caminho para conteúdo de

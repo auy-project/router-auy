@@ -35,6 +35,8 @@ pub mod adapter;
 mod form_method;
 #[cfg(all(feature = "axum-adapter", feature = "multipart"))]
 pub mod multipart;
+#[cfg(feature = "axum-adapter")]
+pub mod response;
 
 extern crate self as router_auy;
 
@@ -47,9 +49,13 @@ pub use router_auy_macros::{app, middleware, route, scope};
 /// Os reexports de [`crate::__private`] são apenas para expansão de macros.
 #[cfg(feature = "axum-adapter")]
 pub mod prelude {
-    pub use crate::adapter::{App, Ctx, RouteResult, Routes};
+    pub use crate::adapter::{App, Body, BodyStream, Ctx, Request, Response, RouteResult, Routes};
     pub use crate::contract::{BodyDecoder, BodyFuture, RequestBody};
     pub use crate::error::RouteError;
+    pub use crate::response;
+    pub use bytes::Bytes;
+    pub use http::request::Parts;
+    pub use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri};
     pub use router_auy_macros::{app, middleware, route, scope};
     pub use serde::Deserialize;
 }

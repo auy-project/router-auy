@@ -3,7 +3,7 @@
 > Material derivado. A autoridade é [`MODULE.md`](MODULE.md); rustdoc e os testes vêm em seguida.
 > Este arquivo é referência compacta, não substituto do contrato.
 
-`router-auy` `0.2.0` (não publicado) projeta operações nomeadas em rotas tipadas sobre `axum`.
+`router-auy` `0.2.1` (não publicado) projeta operações nomeadas em rotas tipadas sobre `axum`.
 O contrato é neutro ao adaptador; a projeção `axum` vive atrás de `axum-adapter`. Rust 1.92+,
 edition 2024. Licença MIT OR Apache-2.0. Gate: `./tools/verify.sh`.
 
@@ -12,7 +12,8 @@ edition 2024. Licença MIT OR Apache-2.0. Gate: `./tools/verify.sh`.
 | Módulo | Conteúdo |
 |---|---|
 | `contract` | `RouteSpec`, `PathParams`, `Project`, `OperationId`, `CachePlan`, `CookiePolicy`, `Csp`, `OriginPolicy`, `Budget`, `FormMethod`, `MethodProperties`, `AuthRequirement`, `EffectClass`, `CsrfRoute`, `BodyDecoder`/`BodyFuture`/`RequestBody`, `ETag`, `Conditional`, `Visibility` |
-| `adapter` | `Routes`, `App`, `Ctx`, `RouteResult`, `CspNonce`, `ClientIp`, `RouteRegistry`, `RouteEntry` |
+| `adapter` | `Routes`, `App`, `Ctx`, `RouteResult`, `Body`, `BodyStream`, `Request`, `Response`, `CspNonce`, `ClientIp`, `RouteRegistry`, `RouteEntry` |
+| `response` | `empty`, `text`, `html`; reexporta `Body`, `Response` |
 | `authority` | `Authorizer`/`AuthContext`, `CsrfConfig`, `RateLimiter`/`RateLimitPolicy`/`RateKey`, `NonceSource`, `ConfirmationLedger`/`EffectRequest`/`EffectDecision`, `IpPolicy`/`IpPolicySet`/`TrustedProxies`/`client_ip` |
 | `asset` | `Asset`, `AssetVersion`, `AssetKey`, `AssetSource`, `decode_path` |
 | `policy` | `ResponsePolicy`, `SecurityHeaders`, `SecurityValues`, `Conditional`, `RangeSpec`, `apply_range`, `parse_range`, `origin_allowed`, `validate_csp`, `validate_cookie`, `cache_control` |
@@ -21,12 +22,14 @@ edition 2024. Licença MIT OR Apache-2.0. Gate: `./tools/verify.sh`.
 | `special` | `SpecialPath`, `SpecialFile`, `SpecialSource`, `OperationsFile`, `CompiledSpecial`, `SPECIAL_CACHE` |
 | `untrusted` | `DetectedType`, `Disposition`, `serve_untrusted`, `untrusted_file` |
 | `link` / `redirect` | `link::<R>(&params)`, `Redirect::{see_other,temporary,permanent}`, `canonical(origin, &params)` |
-| `multipart` | `decode::<T>`, `FromMultipart`, `MultipartStream`, `TextFields`, `field_error` (feature `multipart`) |
+| `multipart` | `decode::<T>`, `FromMultipart`, `MultipartStream`, `Field`, `MultipartError`, `TextFields`, `field_error` (feature `multipart`) |
 | `error` | `RouteError`, `ErrorEnvelope` |
 | `teapot` | `Teapot`, `BODY` |
 
-`prelude::*` traz macros, `App`, `Ctx`, `RouteResult`, `Routes`, `RouteError`, `BodyDecoder`,
-`BodyFuture`, `RequestBody` e `Deserialize`. `Project` fica em `contract`.
+`prelude::*` traz macros, `App`, `Body`, `BodyStream`, `Ctx`, `Request`, `Response`, `RouteResult`,
+`Routes`, `RouteError`, `BodyDecoder`, `BodyFuture`, `RequestBody`, `response`, `Bytes`, `Parts`,
+`HeaderMap`, `HeaderName`, `HeaderValue`, `Method`, `StatusCode`, `Uri` e `Deserialize`. `Project`
+fica em `contract`.
 
 ## `RouteSpec`
 
@@ -97,10 +100,19 @@ registry. `TRACE`/`CONNECT` são recusados.
 
 ## `Ctx<R>`
 
-`params()`, `headers()`, `method()`, `uri()`, `cookie(name)`, `extension::<T>()`,
-`decoded_query()`, `decoded_body()`, `queries::<T>(name)`, e os assíncronos `query::<T>()`,
-`json::<T>()`, `form::<T>()`, `bytes()`, `nonce()`, `client_ip()`. `body_stream()` devolve os frames
-e consome o `Ctx`. `json`/`form`/`bytes`/`body_stream` consomem o `Ctx`; `query` pede `&mut self`.
+`params()`, `headers()`, `method()`, `uri()`, `cookie(name)`, `state::<S>()`, `header(name)`,
+`extension::<T>()`, `decoded_query()`, `decoded_body()`, `queries::<T>(name)`, e os assíncronos
+`query::<T>()`, `json::<T>()`, `form::<T>()`, `bytes()`, `nonce()`, `client_ip()`. `state::<S>()`
+devolve `Option<&S>` só quando o tipo confere com o estado montado; `header(name)` devolve o valor
+textual. `body_stream()` devolve `BodyStream` e consome o `Ctx` (`stream.next().await`).
+`json`/`form`/`bytes`/`body_stream` consomem o `Ctx`; `query` pede `&mut self`.
+
+## Respostas
+
+`response::{empty, text, html}` constroem `Response<Body>` (`200 OK`); `text`/`html` inserem o
+`Content-Type` UTF-8. Sem `handler_cache`, a política da rota continua dona do `Content-Type`: a
+rota declara `content_type` compatível (ou `handler_cache = true`). Saída tipada continua via
+`output = T` e `Project`; `Redirect` e `Teapot` são retornados como `T`, não como `Response`.
 
 ## Política
 
@@ -137,9 +149,9 @@ agents.json, mcp.json, tdmrep.json, carbon.txt}`, `llms.txt`, `llms-full.txt`, `
 
 `DetectedType::from_bytes(&[u8]) -> Option<DetectedType>` lê só o prefixo. Variantes: PNG, JPEG,
 WebP, AVIF, GIF, MP4, WebM, MPEG, OGG, PDF, ZIP. HTML, SVG e JavaScript não existem.
-`untrusted_file(bytes, detected, name)` emite `nosniff`, `default-src 'none'; sandbox`,
-`Content-Disposition` explícita, `private, no-store`, tipo detectado e `Repr-Digest`. Mídia
-renderizável sem script é `inline`; documento e zip são `attachment`.
+`untrusted_file(bytes, detected, name)` devolve `Response<Body>` e emite `nosniff`,
+`default-src 'none'; sandbox`, `Content-Disposition` explícita, `private, no-store`, tipo detectado
+e `Repr-Digest`. Mídia renderizável sem script é `inline`; documento e zip são `attachment`.
 
 ## Erros
 

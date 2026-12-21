@@ -4,7 +4,7 @@
 )]
 //! Resposta revalidada de documentos selados e assets montados.
 
-use axum::response::Response;
+use crate::adapter::Response;
 use http::{HeaderMap, HeaderValue, Method};
 
 use crate::contract::ETag;

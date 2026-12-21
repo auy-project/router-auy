@@ -2,7 +2,21 @@
 
 Todas as mudanças notáveis do crate `router-auy`, em termos de quem usa, na ordem SemVer.
 A política está em `project-guidelines/docs/11-publicacao-semver.md`. Nenhuma versão foi
-publicada neste workspace: a tag `v0.1.0` está pendente e `0.2.0` ainda não tem tag.
+publicada no crates.io: a tag `v0.2.1` está pendente.
+
+## [0.2.1] — não publicado
+
+### Adicionado
+
+- Superfície de consumo sem `axum`: `Body`, `Request` e `Response` canônicos do adaptador, `response::{empty, text, html}`, `Ctx::state::<S>()`, `Ctx::header(name)` e `BodyStream` com `.next().await` (`futures_core::Stream`); o prelude exporta os tipos do router, `http` e `bytes`; ADR 0016 registra a decisão.
+- `router_auy::multipart::MultipartError` reexportado e superfície multipart documentada como stream do router (`MultipartStream`, `Field`).
+- Invariante `route.ctx.state_typed`; `tests/consumer_surface.rs` cobre estado, headers, resposta textual, `Project`, params, query, cookie, form, bytes e multipart sem `axum::`.
+
+### Mudado
+
+- O estado do app passou a ser lido por `ctx.state::<S>()` (tipo divergente devolve `None`); `Ctx::body_stream()` devolve `BodyStream`, que implementa `futures_core::Stream` e oferece `.next().await`.
+- `untrusted_file` e `Asset::document_response` devolvem `Response` do router; exemplos e documentação de consumo (README, USAGE, SKILL, llms e `examples/minimal.rs`) não citam `axum::` nem exigem a dependência `axum`.
+- `futures-core` entra como dependência opcional da feature `axum-adapter` para o contrato `Stream` de `BodyStream`.
 
 ## [0.2.0] — não publicado
 

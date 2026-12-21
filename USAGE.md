@@ -1,15 +1,13 @@
 # router-auy — guia de uso
 
 `router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a
-requisição e o registry é fechado antes do efeito. `0.2.0` quebra com `0.1.0` e ainda não foi
-publicada.
+requisição e o registry é fechado antes do efeito. `0.2.1` ainda não foi publicada.
 
 ## Instalar
 
 ```toml
 [dependencies]
-router-auy = "0.2.0"
-axum = "0.8"
+router-auy = "0.2.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -33,7 +31,7 @@ use router_auy::prelude::*;
 struct Search;
 
 async fn search(_: Ctx<Search>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 #[app]
@@ -64,7 +62,7 @@ struct Comment { id: u64, comment_id: u64 }
   `OP` ou declarado com `handler = path`.
 - O path aceita literais e capturas `:name` ou `{name}`. `:commentId` vira `comment_id` no campo.
 - A struct de parâmetros implementa `Deserialize` e declara um campo por captura; struct unitária
-  só vale sem captura. `Path<String>` ainda compila por limite do `axum`, mas não é o contrato.
+  só vale sem captura. `Path<String>` ainda compila por limite do adaptador, mas não é o contrato.
 - Sintaxe fechada: `?`, `#`, regex, catch-all `*`, captura duplicada e mais de 26 capturas não
   compilam.
 - Toda operação registrada é chamável; operação desconhecida responde `unmatched.operation` com as
@@ -137,20 +135,63 @@ nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem
 | `ctx.headers()` | `&HeaderMap` | headers do request |
 | `ctx.method()` / `ctx.uri()` | `&Method` / `&Uri` | método e URI |
 | `ctx.cookie("name")` | `Option<&str>` | valor cru |
+| `ctx.state::<S>()` | `Option<&S>` | estado do app quando o tipo confere; divergente é `None` |
+| `ctx.header("name")` | `Option<&str>` | valor textual de um header |
 | `ctx.extension::<T>()` | `Option<&T>` | extensões da requisição |
-| `ctx.extension::<State<S>>()` | `Option<&State<S>>` | estado do app |
 | `ctx.decoded_query()` | `Option<&R::Query>` | só com `query = Q` declarado |
 | `ctx.decoded_body()` | `Option<&R::Body>` | só com `body = T` declarado |
 | `ctx.query::<T>().await` | `Result<T, RouteError>` | quando não há query declarada |
 | `ctx.queries::<T>("tag")` | `Result<Vec<T>, RouteError>` | valores repetidos; ausência é vetor vazio |
 | `ctx.json::<T>().await` / `ctx.form::<T>().await` | `Result<T, RouteError>` | consome o `Ctx` |
 | `ctx.bytes().await` | `Result<Bytes, RouteError>` | consome o `Ctx`, sob o orçamento |
-| `ctx.body_stream()` | `BodyDataStream` | consome o `Ctx`; frames sem bufferizar |
+| `ctx.body_stream()` | `BodyStream` | consome o `Ctx`; frames sem bufferizar via `.next().await` |
 | `ctx.nonce().await` | `Result<Arc<str>, RouteError>` | mesmo nonce do header CSP |
 | `ctx.client_ip().await` | `Result<Option<IpAddr>, RouteError>` | cadeia confiável |
 
 Com `body`/`query` declarados, use `decoded_body`/`decoded_query`: o adaptador já leu e validou
 uma vez.
+
+## Respostas
+
+`response::{empty, text, html}` constroem uma resposta `200 OK` sobre `Response<Body>`, os tipos
+canônicos do adaptador — não há resposta própria nem `IntoResponse` paralelo:
+
+```rust
+#[route(GET, "/ok", "site.ok", auth = public, content_type = "text/plain; charset=utf-8")]
+#[derive(Deserialize)]
+struct OkRoute;
+
+async fn ok(_: Ctx<OkRoute>) -> RouteResult {
+    Ok(response::text("ok"))
+}
+```
+
+Sem `handler_cache`, a política da rota continua dona do `Content-Type`: declare `content_type`
+compatível (ou `handler_cache = true`) para a representação do handler prevalecer.
+
+Saída tipada continua via `output = T` e `Project` (devolva `T`, não `Response`):
+
+```rust
+use router_auy::redirect::Redirect;
+use router_auy::teapot::Teapot;
+
+#[route(GET, "/old", "site.old", auth = public, output = Redirect)]
+#[derive(Deserialize)]
+struct Old;
+
+async fn old(_: Ctx<Old>) -> RouteResult<Redirect> {
+    Redirect::see_other::<OkRoute>(&OkRoute)
+}
+
+#[route(GET, "/teapot", "site.teapot", auth = public, output = Teapot,
+        content_type = "text/plain; charset=utf-8")]
+#[derive(Deserialize)]
+struct TeapotRoute;
+
+async fn teapot(_: Ctx<TeapotRoute>) -> RouteResult<Teapot> {
+    Ok(Teapot)
+}
+```
 
 ## Estado do app
 
@@ -158,7 +199,7 @@ O estado vem de `scope! { state: S, ... }` ou `Routes::new(state)` e entra nas e
 
 ```rust
 async fn home(ctx: Ctx<Home>) -> RouteResult {
-    let site = ctx.extension::<State<Site>>().expect("estado montado");
+    let site = ctx.state::<Site>().expect("estado montado");
     // ...
 }
 ```
@@ -232,7 +273,6 @@ são costuras `doc(hidden)` da macro e de testes, não superfície de uso.
 ## Middleware
 
 ```rust
-use axum::extract::Request;
 use router_auy::prelude::*;
 
 #[middleware]
@@ -302,7 +342,7 @@ Documentos selados em operação com `handler_cache`:
 
 ```rust
 async fn home(ctx: Ctx<HomeParams>) -> RouteResult {
-    let site = ctx.extension::<State<Site>>().expect("estado");
+    let site = ctx.state::<Site>().expect("estado");
     Ok(site.index.document_response(ctx.method(), ctx.headers()))
 }
 ```
@@ -374,7 +414,7 @@ struct FileParams;
 ```
 
 O adaptador aplica `DefaultBodyLimit::max(BUDGET.body_bytes)` antes da extração: o teto é o da
-rota, não os 2 MB do `axum`. Acima dele a resposta é `413`; `field_error` reconhece
+rota, não o limite padrão do adaptador. Acima dele a resposta é `413`; `field_error` reconhece
 `LengthLimitError` mesmo após camadas de `Limited`. `TextFields` serve formulários só de texto.
 
 ## Projeção para agentes
@@ -407,7 +447,7 @@ pendente `409`; limite `429`; pré-condição `412`; cedo demais `425`; path/ope
 
 ## Não fazer
 
-- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.2.0. `mount`/`mount_raw` existem só
+- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.2.1. `mount`/`mount_raw` existem só
   como costuras internas.
 - Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para
   `link`/`Redirect`.

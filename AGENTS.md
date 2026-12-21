@@ -3,8 +3,8 @@
 Particularidades deste repositório. O guia do workspace (`../AGENTS.md`) continua valendo; este
 arquivo só acrescenta o que é local.
 
-- Um único produto publicável: `router-auy`, versão `0.2.0` herdada de `[workspace.package]`.
-  Estado: preparado para publicação; tag `v0.2.0` pendente. Publicação por tag `v*`, com
+- Um único produto publicável: `router-auy`, versão `0.2.1` herdada de `[workspace.package]`.
+  Estado: preparado para publicação; tag `v0.2.1` pendente. Publicação por tag `v*`, com
   `cargo publish -p router-auy --locked` no ambiente `crates-io` do CI.
 - `commons-auy = "0.1.1"` é dependência publicada do registry. O CI usa `--locked` e declara
   explicitamente `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow` nos jobs que encontram a versão

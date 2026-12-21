@@ -14,6 +14,13 @@ public:
     - RouteRegistry
     - RouteEntry
     - ResponsePolicy
+    - Body
+    - BodyStream
+    - Request
+    - Response
+    - empty
+    - text
+    - html
     - RouteError
     - ErrorEnvelope
     - OperationId
@@ -382,6 +389,11 @@ invariants:
     test: ctx_reads_middleware_extension
     oracle: derived
     counterexample: "Middleware insere User mas o handler só consegue ler por chave string ou não consegue ler."
+  - id: route.ctx.state_typed
+    rule: "Ctx lê o estado do app pelo tipo (ctx.state::<S>()) sem expor State do adaptador; tipo divergente devolve None."
+    test: ctx_state_header_and_text_response_need_no_axum
+    oracle: derived
+    counterexample: "Handler precisa de axum::extract::State para ler o estado, ou ctx.state::<Other>() devolve Some."
   - id: route.nonce.redacted
     rule: "Debug de CspNonce não imprime o valor do nonce."
     test: csp_nonce_debug_is_redacted
@@ -425,23 +437,16 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 ## Superfície
 
 - **Entrada:** `#[app]` decora uma função construtora; `scope! { state, with, routes }` monta o registry e `#[app]` chama `finish() -> Result<App, RouteError>`.
-- **Contexto:** `Ctx<R>` é o extractor tipado, sempre o único argumento do handler gerado por `#[route]`.
-- **Entrega:** `App` implementa `Service<Request>`; `App::serve` é conveniência sobre ele. `mount`/`mount_raw` são costuras `doc(hidden)` para a macro e testes, não superfície.
+- **Contexto:** `Ctx<R>` é o extractor tipado, sempre o único argumento do handler gerado por `#[route]`; lê o estado do app por `ctx.state::<S>()`, headers por `ctx.header("name")` e corpo em stream por `ctx.body_stream()` (`BodyStream`, com `.next().await`).
+- **Entrega:** `App` implementa `Service<Request>`; `Response<Body>` é a resposta canônica e `response::{empty, text, html}` constroem `200 OK` sem resposta própria nem `IntoResponse` paralelo; `App::serve` é conveniência sobre ele. `mount`/`mount_raw` são costuras `doc(hidden)` para a macro e testes, não superfície.
 - **Headers do consumidor:** `Routes::with_response_headers([...])` antes de `mount` fornece defaults validados no boot; o handler continua livre para devolver `Response` com seus headers, e com `HANDLER_CACHE` os headers de representação são dele.
 - **Documentos selados:** com `HANDLER_CACHE`, `Asset::document_response(ctx.method(), ctx.headers())` produz `200`/`304`/`412`, `HEAD` sem corpo e os headers de representação; assets montados só saem com cache imutável quando a URL traz o `AssetVersion` exato gerado por `Asset::versioned_url()`, e URL divergente é `404`.
 - `#[route]` exige METHOD, infere o handler do último segmento de OP e resolve defaults fechados; `scope!` prova duplicidade em const antes do boot. `with:` configura o builder antes de qualquer mount.
 
 ## Estado
 
-- Enforced: registry fechado, origem/CSRF/IP antes do handler, `Set-Cookie` declarado, validador
-  por URL, `HEAD` equivalente, orçamento de eventos e concorrência até o fim do corpo, CSP tipada
-  com nonce entregue ao handler, `link` validado, efeito consequente só com ledger de confirmação,
-  `OPTIONS`/`Allow` automáticos, redirects tipados, `Retry-After` e `WWW-Authenticate` declarados,
-  `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in.
-- Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params`. `axum::Handler`
-  não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige
-  reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são
-  declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta.
+- Enforced: registry fechado, origem/CSRF/IP antes do handler, `Set-Cookie` declarado, validador por URL, `HEAD` equivalente, orçamento de eventos e concorrência até o fim do corpo, CSP tipada com nonce entregue ao handler, `link` validado, efeito consequente só com ledger de confirmação, `OPTIONS`/`Allow` automáticos, redirects tipados, `Retry-After` e `WWW-Authenticate` declarados, `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in.
+- Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params`. `axum::Handler` não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta.
 - Sem `index.json`, golden ou sidecar: são derivados do CLI AIOA (`auy gen`), que não existe neste
   ambiente. Não são editados à mão.
 - Sem `ctx` do CLI AIOA: `commands.context` é `./tools/verify.sh --json`, que imprime o catálogo de gates em JSON; não é `ctx --brief` (≤ 12.288 bytes, < 1 s). As oito perguntas e o orçamento seguem `not_run` (dono `auy-router`).
@@ -450,6 +455,7 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 
 - Versão `0.1.0`: base anterior, não publicada; sem baseline no crates.io.
 - Versão `0.2.0`: quebra total em relação a `0.1.0`, ainda não publicada.
+- Versão `0.2.1`: superfície de consumo sem `axum` (ADR 0016), `Body`/`Request`/`Response`, `response::{empty, text, html}`, `Ctx::state::<S>()`, `Ctx::header(name)` e `BodyStream`; tag `v0.2.1` pendente, upload não realizado.
 - Grafo publicado na ordem folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`. O parser/codegen vive no módulo privado `codegen` de `router-auy-macros`; o consumidor declara só `router-auy`. Enquanto `router-auy-macros` não estiver no registry, `pkg.check` e `pkg.dry_run` ficam `not_run` com dono `release`.
 - Upload ao crates.io não realizado nesta sessão; procedimento em [`docs/ops/README.md`](docs/ops/README.md).
 - Evidência do que foi medido e do que não foi em [`docs/evidence/README.md`](docs/evidence/README.md).
@@ -471,7 +477,6 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 - `csp = inline` emite `Csp::INLINE`: `'unsafe-inline'` em `script-src` sem nonce nem hash de script, para operação explicitamente declarada. O default continua `Csp::STRICT`; HTML selado com SRI usa `Csp::STATIC`; ADR 0013 registra o tradeoff.
 - Cache com hash canônico permite o preset de 1 ano imutável (`CachePlan::asset`/`ASSET_CACHE`); sem hash o teto é 86400 s e a macro recusa prazo maior. Decisão em [ADR 0014](docs/adr/0014-hash-de-invalidacao-para-cache-longo.md) e na norma global `docs/17`.
 - Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; a feature `multipart` é companion opcional. O limite efetivo é `BUDGET.body_bytes` (default 1 MB): `decode_declared` injeta `DefaultBodyLimit::max(limit)` antes da extração, substituindo os 2 MB do axum; acima dele a resposta é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md). Cobertura: `body_stream_yields_frames`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` e `multipart_decoder_rejects_body_over_route_budget`.
-
 - Gate de módulo/golden/CLI: `not_run`. Dono `auy-router`; `auy gen`/`ctx`/`verify` do CLI AIOA não existem neste workspace; nenhum derivado é editado à mão.
 - `OperationId` local: dono `auy-router`. Precisa de ADR e de construtor `const` em `commons_auy::operation` antes de virar reexport; este diff não move o tipo.
 - Atalhos de macro com autoridade implícita: **resolvido em 0.2.0** pela [ADR 0004](docs/adr/0004-superficie-v2-atributos.md). `#[route]` fecha auth por default e toda abertura é explícita; `get_route!`/`route!` saíram da superfície.

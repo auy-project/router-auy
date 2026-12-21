@@ -3,9 +3,9 @@
     reason = "itens publicos reexportados por mod.rs; modulo e privado ao crate"
 )]
 use super::{
-    Arc, DeserializeOwned, Form, FromRequest, FromRequestParts, FromStr, HeaderMap, IntoResponse,
-    IpAddr, Json, Method, Parts, Pin, Query, Request, Response, RouteError, RouteSpec, Routes,
-    State, StatusCode, Uri, fmt,
+    Arc, Body, Context, DeserializeOwned, Form, FromRequest, FromRequestParts, FromStr, HeaderMap,
+    IntoResponse, IpAddr, Json, Method, Parts, Pin, Poll, Query, Request, Response, RouteError,
+    RouteSpec, Routes, State, StatusCode, Uri, fmt,
 };
 
 /// IP derivado da cadeia confiável. Não é identidade.
@@ -146,14 +146,14 @@ pub trait TypedRoute {
 /// Contexto tipado de uma operação.
 ///
 /// O estado do app entra nas extensões da requisição como `State<S>`; um
-/// handler com `Ctx<R>` lê o estado com `ctx.extension::<State<S>>()`.
+/// handler com `Ctx<R>` lê o estado com [`Ctx::state`].
 pub struct Ctx<R>
 where
     R: RouteSpec,
 {
     params: R::Params,
     parts: Parts,
-    body: axum::body::Body,
+    body: Body,
 }
 
 impl<R> Ctx<R>
@@ -190,7 +190,30 @@ where
         crate::policy::cookie_value(&self.parts.headers, name)
     }
 
+    /// Estado do app montado em `scope!`/`Routes::new`, quando o tipo confere.
+    #[must_use]
+    pub fn state<S>(&self) -> Option<&S>
+    where
+        S: Clone + Send + Sync + 'static,
+    {
+        self.parts
+            .extensions
+            .get::<State<S>>()
+            .map(|State(state)| state)
+    }
+
+    /// Valor textual de um header da requisição.
+    #[must_use]
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.parts
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+    }
+
     /// Valor das extensões da requisição, quando presente.
+    ///
+    /// Para o estado do app, prefira [`Ctx::state`].
     #[must_use]
     pub fn extension<T>(&self) -> Option<&T>
     where
@@ -293,8 +316,11 @@ where
     ///
     /// Consome o `Ctx`. O limite de bytes vem de `RouteSpec::BUDGET`; cada
     /// frame permanece sob o orçamento de eventos e concorrência do adaptador.
-    pub fn body_stream(self) -> axum::body::BodyDataStream {
-        self.body.into_data_stream()
+    #[must_use]
+    pub fn body_stream(self) -> BodyStream {
+        BodyStream {
+            inner: self.body.into_data_stream(),
+        }
     }
 
     /// Nonce da CSP desta resposta.
@@ -330,6 +356,33 @@ where
             parts,
             body,
         })
+    }
+}
+
+/// Stream de frames do corpo, consumido pelo handler.
+pub struct BodyStream {
+    inner: axum::body::BodyDataStream,
+}
+
+impl BodyStream {
+    /// Próximo frame do corpo, sob o orçamento da operação.
+    pub async fn next(&mut self) -> Option<Result<bytes::Bytes, RouteError>> {
+        std::future::poll_fn(|cx| futures_core::Stream::poll_next(Pin::new(&mut *self), cx)).await
+    }
+}
+
+impl futures_core::Stream for BodyStream {
+    type Item = Result<bytes::Bytes, RouteError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        match futures_core::Stream::poll_next(Pin::new(&mut self.inner), cx) {
+            Poll::Ready(Some(Ok(chunk))) => Poll::Ready(Some(Ok(chunk))),
+            Poll::Ready(Some(Err(_))) => Poll::Ready(Some(Err(RouteError::InvalidRequest {
+                reason: "stream do corpo inválido",
+            }))),
+            Poll::Ready(None) => Poll::Ready(None),
+            Poll::Pending => Poll::Pending,
+        }
     }
 }
 

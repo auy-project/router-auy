@@ -17,15 +17,13 @@ use tower::Service;
 use axum::Router;
 use axum::extract::{
     ConnectInfo, DefaultBodyLimit, Form, FromRequest, FromRequestParts, Json, OriginalUri, Query,
-    Request, State,
+    State,
 };
 use axum::handler::Handler;
-use axum::http::request::Parts;
-use axum::http::{
-    HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, uri::Authority,
-};
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::{MethodFilter, get, on};
+use http::request::Parts;
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header, uri::Authority};
 use http_body::{Body as _, Frame, SizeHint};
 use serde::de::DeserializeOwned;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -45,6 +43,15 @@ use crate::error::RouteError;
 use crate::policy::{RangeSpec, SecurityValues, evaluate_conditional, origin_allowed, parse_range};
 use crate::registry::{RouteEntry, RouteRegistry};
 
+/// Corpo HTTP usado pelo adaptador.
+pub type Body = axum::body::Body;
+
+/// Requisição entregue ao middleware.
+pub type Request<T = Body> = http::Request<T>;
+
+/// Resposta devolvida por um handler.
+pub type Response<T = Body> = http::Response<T>;
+
 pub(crate) mod app;
 pub(crate) mod asset;
 pub(crate) mod body;
@@ -62,7 +69,7 @@ mod tests;
 
 pub use self::app::App;
 pub use self::context::{
-    ClientIp, CspNonce, Ctx, ErasedMiddleware, RouteMeta, RouteResult, TypedRoute,
+    BodyStream, ClientIp, CspNonce, Ctx, ErasedMiddleware, RouteMeta, RouteResult, TypedRoute,
     route_meta_conflict, route_op_conflict,
 };
 pub use self::routes::Routes;

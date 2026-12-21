@@ -6,7 +6,7 @@ use router_auy::prelude::*;
 struct Search;
 
 #[rustfmt::skip]
-async fn search(_: Ctx<Search>) -> RouteResult { Ok(axum::response::Response::new(axum::body::Body::empty())) }
+async fn search(_: Ctx<Search>) -> RouteResult { Ok(response::empty()) }
 
 #[app]
 fn app() -> Result<App, RouteError> {

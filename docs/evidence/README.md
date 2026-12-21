@@ -18,6 +18,7 @@ selo de pronto: os `not_run` com dono e `required_at` continuam nomeados no cat�
 | Presença, `skip_all`, targets e `elapsed_ns` de telemetria; 40 operações por nome e target | `tools/check_instrumentation.sh` e `tests/{observability,telemetry_timing,telemetry_zero_cost}.rs` | `auy-router` | `./tools/verify.sh` |
 | Custo por requisição do adaptador contra `axum` puro | `cargo bench --bench overhead` (medianas intercaladas; A/B antes e depois) | `auy-router` | `cargo bench --bench overhead` |
 | Stream e decoder de corpo, incluindo `multipart` | Testes `body_stream_yields_frames`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` (2,5 MB com `budget` 3,2 MB) e `multipart_decoder_rejects_body_over_route_budget` (3,3 MB, `413` via `field_error`); `cargo test --all-features --locked` e consumidor real com `router-auy/multipart` | `auy-router` | `cargo test --all-features --locked` |
+| Superfície de consumo sem `axum` | `tests/consumer_surface.rs` (estado, headers, params, query, cookie, form, bytes e multipart) e teste unitário de `response::{empty, text, html}` | `auy-router` | `cargo test --all-features --locked` |
 
 Números de latência só são publicados com instrumento, commit, população e versões fixadas. A
 contagem de alocações vive em harness externo: o crate proíbe `unsafe` e não a mede.

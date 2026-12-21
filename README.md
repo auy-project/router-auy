@@ -5,15 +5,14 @@
 Roteamento seguro e tipado sobre `axum`: uma macro declara a operação, `Ctx<R>` atende a
 requisição e o registry é fechado antes do efeito.
 
-`0.2.0` quebra com `0.1.0` e ainda não foi publicada. A superfície é `#[route]`, `#[middleware]`,
-`#[app]` e `scope!`; Rust 1.92+, edition 2024.
+`0.2.1` ainda não foi publicada. A superfície é `#[route]`, `#[middleware]`, `#[app]` e `scope!`;
+Rust 1.92+, edition 2024.
 
 ## Instalação
 
 ```toml
 [dependencies]
-router-auy = "0.2.0"
-axum = "0.8"
+router-auy = "0.2.1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -31,7 +30,7 @@ use router_auy::prelude::*;
 struct Search;
 
 async fn search(_: Ctx<Search>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 #[app]
@@ -47,7 +46,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`#[app]` chama `finish()`: o registry só sobe fechado e validado. Exemplo executável em
+`#[app]` chama `finish()`: o registry só sobe fechado e validado. O handler usa a superfície do
+router: `response::{empty, text, html}` constroem respostas `200` sobre `Response<Body>`, estado do
+app se lê com `ctx.state::<S>()`, headers com `ctx.header("name")` e saída tipada continua via
+`output = T` e `Project`. Exemplo executável em
 [`crates/router-auy/examples/minimal.rs`](crates/router-auy/examples/minimal.rs).
 
 ## O que a superfície garante

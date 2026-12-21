@@ -13,7 +13,7 @@
 //! bytes da operação é aplicado antes do parser.
 
 pub use axum::extract::multipart::Field;
-use axum::extract::multipart::MultipartError;
+pub use axum::extract::multipart::MultipartError;
 use axum::extract::{FromRequest, Multipart};
 use http::Request;
 use http::request::Parts;
@@ -29,7 +29,7 @@ pub use crate::contract::BodyFuture as MultipartFuture;
 
 /// Constrói um valor tipado a partir de um stream multipart.
 ///
-/// A implementação recebe o `Multipart` do axum e controla cada `Field`: campos
+/// A implementação recebe o [`MultipartStream`] e controla cada [`Field`]: campos
 /// de texto com `field.text()` ou arquivos com `field.chunk()`/`field.data()`.
 /// Nenhum arquivo precisa ser carregado inteiro em memória pelo núcleo.
 pub trait FromMultipart: Sized + Send + 'static {
@@ -82,7 +82,7 @@ where
     })
 }
 
-/// Converte erros de campo do axum para o envelope canônico da rota.
+/// Converte erros de campo multipart para o envelope canônico da rota.
 ///
 /// Reconhece `LengthLimitError` mesmo depois de múltiplas camadas de `Limited`,
 /// devolvendo `413` em vez de `400` quando o corpo passa de `BUDGET`.

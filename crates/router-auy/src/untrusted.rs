@@ -252,7 +252,7 @@ pub fn serve_untrusted(
     response
 }
 
-/// Converte a resposta isolada para o `axum`, pronta para o handler.
+/// Converte a resposta isolada para a superfície do router, pronta para o handler.
 ///
 /// É a única forma de entregar conteúdo de usuário: a política de headers vem de
 /// [`serve_untrusted`] e não é reescolhida aqui.
@@ -262,9 +262,9 @@ pub fn untrusted_file(
     bytes: Bytes,
     detected: DetectedType,
     name: Option<&str>,
-) -> axum::response::Response {
+) -> crate::adapter::Response {
     let (parts, body) = serve_untrusted(bytes, detected, name).into_parts();
-    axum::response::Response::from_parts(parts, axum::body::Body::from(body))
+    crate::adapter::Response::from_parts(parts, crate::adapter::Body::from(body))
 }
 
 #[cfg(test)]

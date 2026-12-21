@@ -94,7 +94,7 @@ else
 fi
 not_run api.snapshot v0.2 api 'cargo public-api ausente; sem baseline revisado'
 not_run api.semver v0.2 api 'cargo-semver-checks ausente; sem baseline'
-not_run pkg.check v0.2 release 'grafo 0.2.0 ainda não publicado: publicar router-auy-macros antes de router-auy'
+not_run pkg.check v0.2 release 'grafo 0.2.1 ainda não publicado: publicar router-auy-macros antes de router-auy'
 
 not_run pkg.dry_run v0.2 release 'depende de router-auy-macros no registry; sem publicação não há ensaio de upload'
 not_run version.baseline v1.0 release 'nenhuma versão publicada no crates.io; baseline inexistente'
