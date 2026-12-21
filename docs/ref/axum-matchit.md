@@ -140,11 +140,11 @@ Todos os itens abaixo vêm de asserções de teste existentes (ou do comentário
 
 ## 4. Adotar / rejeitar para o `router-auy`
 
-O norte de ergonomia é o Hono, mas só a **forma** da API: registro encadeado, grupos/base path, composição de sub-apps. O que o Hono faz por DSL de string não entra, porque `route.no_path_compiler` declara que `axum`/`matchit`/`TypedPath` são a única verdade (`MODULE.md:37-39`) e `route.link.typed` proíbe string de URL na UI (`MODULE.md:25-27`).
+O norte de ergonomia é o Hono, mas só a **forma** da API: registro encadeado, grupos/base path, composição de sub-apps. O que o Hono faz por DSL de string em runtime não entra, porque `route.no_runtime_path_compiler` declara que `axum`/`matchit`/`PathParams::to_uri()` são a única verdade em runtime (`MODULE.md`) e `route.link.internal_only` proíbe string de URL na UI.
 
 | Item | Decisão | Por quê | ADR? |
 |---|---|---|---|
-| Semântica de matching do `matchit` (radix, parâmetros, catch-all, backtracking) | **Herdar** | É a base declarada; reimplementar violaria `route.no_path_compiler` | Não |
+| Semântica de matching do `matchit` (radix, parâmetros, catch-all, backtracking) | **Herdar** | É a base declarada; reimplementar violaria `route.no_runtime_path_compiler` | Não |
 | `Router`/`MethodRouter`/`Route` do `axum` | **Herdar** | Já é o contrato do adaptador; `Response`/`IntoResponse` próprios são proibidos (`MODULE.md:52-55`) | Não |
 | Conflito de rota na montagem | **Herdar e encapsular**: converter `InsertError`/panic em erro estruturado no `mount`, com a rota conflitante e as operações válidas | `matchit` já ensina o conflito (`_ref/matchit/src/error.rs:55-100`), mas `axum` faz panic (`_ref/axum/axum/src/routing/path_router.rs:101-106`) | Sim: política de erro de montagem (`ADR-router-001`/`ADR-router-002` se tocar a fonte da operação) |
 | `Path<T>` cru no handler público | **Rejeitar**; aceitar só newtypes que implementam `TypedPath` + validação (`TypedPath` usa `Path<Self>` por dentro) | `Path<String>`/`HashMap` viola `route.typed.params` (`MODULE.md:19-21`); o `axum` aceita ambos (`_ref/axum/axum/src/extract/path/mod.rs:80-144`) | Não; `ADR-router-003` se mudar a conversão de newtypes |

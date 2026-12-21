@@ -1,0 +1,20 @@
+error[E0277]: the trait bound `RouteError: std::convert::From<StatusCode>` is not satisfied
+  --> tests/ui/ctx_rejection_not_route_error.rs:56:24
+   |
+56 |     assert_extractor::<Ctx<Spec>>();
+   |                        ^^^^^^^^^ the trait `std::convert::From<StatusCode>` is not implemented for `RouteError`
+   |
+help: the trait `From<StatusCode>` is not implemented for `RouteError`
+      but trait `From<!>` is implemented for it
+  --> src/error.rs
+   |
+   | impl From<Infallible> for RouteError {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = help: for that trait implementation, expected `!`, found `StatusCode`
+   = note: required for `StatusCode` to implement `Into<RouteError>`
+   = note: required for `Ctx<Spec>` to implement `FromRequest<()>`
+note: required by a bound in `assert_extractor`
+  --> tests/ui/ctx_rejection_not_route_error.rs:53:24
+   |
+53 | fn assert_extractor<T: axum::extract::FromRequest<()>>() {}
+   |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `assert_extractor`

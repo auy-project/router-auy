@@ -1,4 +1,9 @@
-# Cooldown de supply chain (Rust 1.100+): o resolver ignora versões recém-publicadas.
-# Já travado no Cargo.lock não muda; vale para `cargo update` e novas dependências.
-[registry]
-global-min-publish-age = "3 days"
+# .cargo/config.toml — política de supply chain (Cargo 1.100+).
+#
+# Não resolve versão publicada no registry há menos de 7 dias: janela de quarentena
+# contra release comprometido. O Cargo.lock fixado continua autoritativo; isto vale
+# para resolução de registry, não para dependência já travada.
+#
+# Migrado de knudge@d837b82 .cargo/config.toml.
+[registries.crates-io]
+min-publish-age = "7 days"

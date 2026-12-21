@@ -4,9 +4,13 @@ token: route-spec
 name: Roteamento seguro e tipado
 owner: auy-router
 summary: Projeta operações em rotas tipadas, links internos validados e headers/cookies canônicos sobre axum.
+adoption: critical
+waivers: []
 public:
   contracts:
-    - RouteSpec
+    - BodyDecoder
+    - BodyFuture
+    - RequestBody
     - RouteRegistry
     - RouteEntry
     - ResponsePolicy
@@ -18,6 +22,7 @@ public:
     - PathParams
     - ETag
     - Asset
+    - AssetVersion
     - DetectedType
     - untrusted_file
     - AssetKey
@@ -42,6 +47,10 @@ public:
     - RouteResult
     - MethodProperties
     - FormMethod
+    - route
+    - middleware
+    - app
+    - scope
     - Redirect
     - RedirectKind
     - Teapot
@@ -57,116 +66,370 @@ public:
 data:
   tables: []
 commands:
-  test: cargo test --all-features
+  test: cargo test --all-features --locked
   verify: ./tools/verify.sh
-read_first: [MODULE.md, src/lib.rs, src/contract.rs, src/adapter.rs, src/policy.rs, src/asset.rs, src/special.rs]
+  context: ./tools/verify.sh --json
+  bench: cargo bench --bench overhead
+read_first: [MODULE.md, src/lib.rs, src/contract.rs, src/adapter.rs, src/policy.rs]
 invariants:
   - id: route.registry.closed
     rule: "Operação fora do registro falha com unmatched.operation e lista de opções, nunca ação padrão."
     test: unknown_path_lists_options
+    oracle: derived
+    counterexample: "GET /pagamento/novo fora do registry responde 404 genérico, sem unmatched.operation nem opções."
   - id: route.link.internal_only
     rule: "Link interno nasce de RouteSpec e só aceita caminho absoluto interno; URL absoluta, javascript:, data: e travessia são recusados."
     test: link_rejects_absolute_url
+    oracle: derived
+    counterexample: "Link gerado para https://externo.example/x, javascript:alert(1), data:text/html ou ../fora."
   - id: route.headers.canonical
     rule: "CSP, Referrer-Policy, X-Content-Type-Options e frame-ancestors são derivados no adaptador, e o ETag comparado é o ETag emitido."
     test: etag_is_per_url_and_304_keeps_baseline_headers
+    oracle: derived
+    counterexample: "Resposta 304 sem Content-Security-Policy, ou com o ETag de outra URL."
   - id: route.cookie.declared
     rule: "Set-Cookie só existe para o cookie declarado na política, com __Host-, Secure, HttpOnly, Path=/ e SameSite; sem política, nenhum cookie."
     test: set_cookie_without_policy_is_rejected
+    oracle: derived
+    counterexample: "Set-Cookie: sid=...; Path=/ sem __Host-/Secure, ou cookie theme não declarado na política."
   - id: route.authority.before_effect
     rule: "Origem, CSRF, IP e orçamento são checados antes do handler; autorização é por requisição, não por ordem de middleware."
     test: cross_origin_is_rejected_before_effect
+    oracle: derived
+    counterexample: "POST cross-origin com CSRF inválido ainda executa o handler e grava no ledger."
   - id: route.conditional.before_use_case
     rule: "If-None-Match é resolvido antes do caso de uso; 304 não executa o handler."
     test: not_modified_skips_the_handler
+    oracle: derived
+    counterexample: "If-None-Match igual ao ETag chega ao handler e consulta o banco antes do 304."
   - id: route.head.equivalent
     rule: "HEAD executa o handler por padrão e devolve o mesmo status, com corpo vazio; HEAD_STATIC é opt-in."
     test: head_matches_get_status_and_drops_body
+    oracle: derived
+    counterexample: "HEAD devolve corpo, ou responde 405 quando GET registrado responde 200."
   - id: asset.manifest.exact
     rule: "Asset só é servido quando a chave existe no manifesto; caminho desconhecido, com .., segmento vazio ou escape inválido é 404 e nunca vira leitura de disco."
     test: asset_unknown_and_traversal_are_404
+    oracle: derived
+    counterexample: "GET /assets/../segredo.txt ou /assets/chave-ausente.css serve arquivo do disco."
   - id: asset.cache.immutable
-    rule: "Resposta de asset é pública e imutável: ETag é o hash do conteúdo e o cache não expira; o mesmo byte gera sempre a mesma identidade."
-    test: asset_is_served_with_content_identity
+    rule: "Sem `AssetVersion`, `CachePlan::public` limita-se a 86400 s e falha acima disso em compilação; com hash canônico gerado pelo router, `CachePlan::asset` permite 1 ano imutável (`public, max-age=31536000, immutable`). A URL do asset precisa do `?v=` exato."
+    test: unversioned_asset_is_not_served
+    counterexample: "CachePlan::public com 90000 s, struct literal de consumidor com immutable=true, ou CSS trocado na mesma URL com `max-age=31536000`: os dois primeiros são recusados em compilação; o terceiro recebe `404` porque o `?v=` não casa."
   - id: asset.range.single
     rule: "Range responde uma única faixa com Content-Range; multi-faixa é ignorada (200 completo) e início além do conteúdo é 416."
     test: asset_conditional_range_and_head
+    oracle: derived
+    counterexample: "Range bytes=0-1,5-6 devolve 206 parcial, ou bytes=99999- devolve 200."
   - id: route.body.budget
     rule: "O corpo respeita max_events e segura o permit de concorrência até o último frame."
     test: event_budget_ends_the_body
+    oracle: derived
+    counterexample: "Stream com 11 eventos quando max_events=10 continua gerando frames, e o permit cai antes do último."
   - id: route.effect.confirmed
     rule: "Efeito consequente só chega ao handler com decisão Confirmed do ledger; sem ledger o boot recusa, e Pending/Denied não executam o handler."
     test: pending_effect_stops_before_the_handler
+    oracle: derived
+    counterexample: "POST com decisão Pending, ou sem ledger, chega ao handler e dispara o efeito."
   - id: route.spec.cross_fields
     rule: "Combinação insegura falha no boot: método seguro com efeito mutante, resposta pública sem prazo nem Last-Modified, cache imutável sem max-age e HEAD estático sem validador."
     test: public_cache_requires_freshness
+    oracle: derived
+    counterexample: "RouteSpec com AUTH=Public, sem max-age e sem Last-Modified, passa no boot."
   - id: route.csrf.exempt
     rule: "Isenção de CSRF é nomeada: exige motivo escrito e allowlist de origem, e nunca vale com cookie de sessão."
     test: csrf_exemption_refuses_session_cookie
+    oracle: derived
+    counterexample: "Rota com cookie de sessão e isenção de CSRF sem motivo nem origem aceita POST cross-origin."
   - id: route.test_name
     rule: "O nome de teste deriva do id da operação e ids que colidam depois da sanitização são recusados no registry."
     test: colliding_test_names_are_rejected
+    oracle: derived
+    counterexample: "user.show e user_show geram o mesmo nome de teste e os dois entram no registry."
   - id: route.untrusted.detected_type
     rule: "Conteúdo de usuário só sai por untrusted::untrusted_file: tipo detectado nos bytes (allowlist fechada), nosniff, CSP sandbox, disposição explícita (inline só para mídia renderizável sem script; documento e zip sempre attachment) e nome do cliente apenas sanitizado."
     test: magic_bytes_are_the_only_source_of_type, documents_download_and_media_is_inline, client_name_is_sanitized_and_extension_comes_from_detected_type
+    oracle: derived
+    counterexample: "Arquivo PDF é servido inline com nome .html escolhido pelo cliente; SVG serve como imagem."
   - id: route.untrusted.active_content
     rule: "HTML, SVG e JavaScript não têm variante detectada: conteúdo ativo nunca é servido pelo caminho de conteúdo de usuário."
     test: active_content_has_no_variant
+    oracle: derived
+    counterexample: "untrusted_file detecta text/html e responde 200 inline com CSP sandbox."
+  - id: route.proxy.forwarded
+    rule: "`client_ip` lê `Forwarded` da direita para a esquerda antes de `X-Forwarded-For`, só atrás de proxy confiável; `for=` simples, aspas e IPv6 entre colchetes, e `by`/`proto`/`host`/`secret`/`unknown`/obfuscados nunca viram IP."
+    test: forwarded_chain_respects_trusted_proxies, forwarded_quoted_and_bracketed_nodes_are_parsed, forwarded_untrusted_peer_and_obfuscated_nodes_are_ignored, forwarded_takes_precedence_over_legacy_xff
+    oracle: derived
+    counterexample: "Peer não confiável apresenta `Forwarded: for=203.0.113.9` e o router troca o IP do cliente."
+  - id: route.cors.declaration
+    rule: "CORS deriva de `OriginPolicy`: credenciais e headers legíveis só com origem permitida; preflight de método não registrado mantém `204`/`Allow` sem `Access-Control-Allow-Origin` nem `Allow-Methods`."
+    test: cors_credentials_and_readable_headers_follow_the_declaration, preflight_with_unregistered_method_omits_cors_grant
+    oracle: derived
+    counterexample: "Preflight com `Access-Control-Request-Method: DELETE` recebe grant de origem em rota que só registra GET."
+  - id: route.asset.repr_digest
+    rule: "Assets e conteúdo não confiável emitem `Repr-Digest: sha-256=:<base64>:` da representação completa, calculado no boot para `Asset`; `206` não troca o digest pelo do range e `Content-Digest` não entra."
+    test: etag_is_content_identity, asset_conditional_range_and_head
+    oracle: derived
+    counterexample: "`206` carrega o hash dos dois bytes pedidos em vez do hash do arquivo inteiro."
+  - id: route.headers.consumer
+    rule: "`Routes::with_response_headers` valida pares no boot e aplica defaults a todas as respostas com `entry().or_insert()`; baseline, política e headers do handler não são sobrescritos."
+    test: global_response_headers_cover_success_error_options_asset_and_304, handler_header_wins_over_global_default, global_response_headers_reject_unsafe_pairs_at_boot
+    oracle: derived
+    counterexample: "Default global troca `X-Content-Type-Options` ou sobrescreve o `ETag` que o handler já emitiu."
   - id: route.method.single_source
     rule: "Propriedade de método (safe/idempotent/cacheable) vem de MethodProperties, usada na validação do spec e no Guard; OPTIONS nunca é tratado como inseguro."
     test: method_properties_are_single_source
+    oracle: derived
+    counterexample: "Guard usa matches!(method, GET) em paralelo ao MethodProperties e diverge para OPTIONS."
   - id: route.options.allow_complete
     rule: "OPTIONS sem rota explícita responde 204 com Allow completo (HEAD junto de GET, OPTIONS incluído), e o mesmo Allow aparece no 405; CORS só para origem declarada."
     test: options_is_automatic_with_complete_allow, preflight_answers_only_declared_origin
+    oracle: derived
+    counterexample: "OPTIONS sem rota responde Allow: GET sem HEAD/OPTIONS, ou 405 com Allow incompleto."
   - id: route.redirect.typed
     rule: "Redirecionamento é tipo fechado (303/307/308) com Location derivado de RouteSpec e validado como caminho interno, nunca string livre."
     test: redirect_uses_typed_location, redirect_rejects_free_url
+    oracle: derived
+    counterexample: "Location: https://externo.example ou string livre montada com parâmetro do path."
   - id: route.retry_after.declared
     rule: "Retry-After de 429 vem da política declarada; nenhum valor é inventado no adaptador."
     test: retry_after_comes_from_policy
+    oracle: derived
+    counterexample: "429 com Retry-After: 60 inventado pelo adaptador quando a política não declara prazo."
   - id: route.auth.challenge
     rule: "Toda resposta 401 carrega o WWW-Authenticate declarado, e rota autenticada sem desafio é recusada no boot."
     test: unauthorized_carries_www_authenticate
+    oracle: derived
+    counterexample: "401 sem WWW-Authenticate, ou rota autenticada sem challenge declarado sobe no boot."
   - id: route.form_method.opt_in
     rule: "_method só troca o método semântico em rota que declara FormMethod, só em POST de formulário, e nunca para GET/HEAD/OPTIONS; rota que não declara mantém POST."
     test: form_method_override_is_opt_in_and_semantic, form_method_stays_post_without_declaration
+    oracle: derived
+    counterexample: "POST com _method=DELETE em rota sem FormMethod troca o método; GET com _method vira PUT."
   - id: route.headers.single_writer
     rule: "Cada header de resposta tem um único escritor: a política não duplica o que o handler já definiu."
     test: response_headers_are_written_once
+    oracle: derived
+    counterexample: "Adaptador escreve Cache-Control sobre valor do handler e a resposta sai com dois cabeçalhos."
   - id: canonical.single
     rule: "Variante de path (barra final) redireciona 308 para a forma registrada; com origem canônica e redirects ligados, Host divergente redireciona para a canônica."
     test: trailing_slash_redirects_permanently, canonical_host_redirects_only_when_asked
+    oracle: derived
+    counterexample: "/rota/ responde 200 sem redirect, ou Host divergente é servido sem redirect com origem canônica."
   - id: special.registry.closed
     rule: "Arquivo especial só é servido de SpecialPath; path duplicado falha no boot e well-known desconhecido é 404."
     test: duplicate_special_path_fails_boot
+    oracle: derived
+    counterexample: "Dois SpecialPath com o mesmo path entram no boot; /.well-known/desconhecido serve arquivo."
   - id: special.media_type.fixed
     rule: "Content-Type do arquivo especial vem da tabela do path, nunca da extensão do request."
     test: media_type_is_fixed_by_path
+    oracle: derived
+    counterexample: "GET /robots.txt?format=html devolve Content-Type: text/html por causa da extensão."
   - id: special.cache.revalidated
     rule: "Arquivo especial em path fixo usa ETag do conteúdo e revalidação curta, nunca immutable; HEAD equivale."
     test: special_files_are_served_from_registry
+    oracle: derived
+    counterexample: "/robots.txt sai com Cache-Control: public, max-age=31536000, immutable."
   - id: sitemap.derived
     rule: "Sitemap projeta só operações INDEXABLE de path concreto, em URL absoluta, e exige origem canônica."
     test: sitemap_projects_indexable_operations, sitemap_requires_origin
+    oracle: derived
+    counterexample: "Sitemap inclui rota autenticada, ou emite URL relativa sem origem canônica declarada."
   - id: sw.revalidated
     rule: "/sw.js é path fixo com cache revalidável e nunca immutable."
     test: service_worker_is_revalidated
+    oracle: derived
+    counterexample: "/sw.js sai com immutable, ou sem ETag."
   - id: hint.http_public_only
     rule: "Link rel=preload só aponta para asset estático servido pelo app, e Speculation Rules só em operação pública."
     test: preload_link_only_for_static_asset, speculation_rules_header_is_declared
+    oracle: derived
+    counterexample: "Link rel=preload aponta para rota autenticada, ou Speculation Rules aparece em operação privada."
   - id: teapot.opt_in
     rule: "418 só existe como operação registrada: corpo constante, sem identidade, sem redirect, sem variante de 404/405."
     test: teapot_is_a_normal_route
+    oracle: derived
+    counterexample: "Fallback de 404/405 devolve 418 com corpo de erro ou Location."
   - id: route.axum.escape
-    rule: "O axum cru só sai por uma única fuga explícita (into_axum); o caminho sancionado é serve ou os métodos tipados de Routes."
+    rule: "App é a única superfície de entrega: serve e Service<Request> usam o mesmo roteador fechado; não há fuga pública para Router cru."
     test: security_headers_cover_route_and_fallback
+    oracle: derived
+    counterexample: "Camada de autorização aplicada fora do App cobre só algumas rotas e ignora a política."
+  - id: route.obs.function_timing
+    rule: "Decisão de rota instrumentada emite span DEBUG com elapsed_ns da costura de relógio, sem capturar argumentos da requisição."
+    test: obs.instrument.elapsed_ns
+    oracle: derived
+    counterexample: "Span de decisão de rota sai em INFO com user_id, ou em DEBUG sem elapsed_ns."
+  - id: route.body.deserializable
+    rule: "RouteSpec::Body é DeserializeOwned; corpo sem Deserialize falha na compilação."
+    test: body_not_deserializable
+    oracle: derived
+    counterexample: "RouteSpec com Body = std::net::TcpStream compila."
+  - id: route.body.decoder
+    rule: "BODY_DECODER é opcional; quando presente recebe cabeça, stream e limite, e substitui apenas o decoder daquela operação."
+    test: body_decoder_is_used
+    oracle: derived
+    counterexample: "Decoder customizado é ignorado ou altera a decodificação padrão das outras rotas."
+  - id: route.body.stream
+    rule: "Ctx::body_stream expõe frames do corpo sob o orçamento da rota, sem bufferizar a representação inteira."
+    test: body_stream_yields_frames
+    oracle: derived
+    counterexample: "Stream exige mount_raw ou carrega o corpo inteiro em memória antes do handler."
+
+  - id: route.ctx.rejection
+    rule: "Ctx<R> só é extractor quando a rejeição de R::Params converte em RouteError."
+    test: ctx_rejection_not_route_error
+    oracle: derived
+    counterexample: "Ctx<R> compila com Params cuja rejeição não converte em RouteError."
+  - id: route.spec.method_required
+    rule: "METHOD é item obrigatório de RouteSpec; nenhum default silencioso de verbo."
+    test: missing_method
+    oracle: derived
+    counterexample: "RouteSpec sem METHOD compila e usa GET implícito."
+  - id: route.output.projected
+    rule: "RouteSpec::Output implementa Project; saída arbitrária não compila."
+    test: output_not_project
+    oracle: derived
+    counterexample: "RouteSpec com Output = Vec<u8> compila sem implementar Project."
+  - id: route.params.typed
+    rule: "RouteSpec::Params implementa PathParams; String/HashMap são recusados."
+    test: params_not_typed
+    oracle: derived
+    counterexample: "RouteSpec com Params = HashMap<String, String> compila e aceita captura arbitrária."
+  - id: route.spec.sealed
+    rule: "route! só completa tipos selados; Params sem Sealed falha na compilação."
+    test: route_requires_sealed
+    oracle: derived
+    counterexample: "route! aceita Params sem implementar Sealed."
+  - id: route.state.clone_bound
+    rule: "Estado de Routes::new é Clone + Send + Sync + 'static; estado sem Clone falha na compilação."
+    test: routes_new_requires_clone
+    oracle: derived
+    counterexample: "Routes::new compila com estado Send + Sync que não é Clone."
+  - id: route.surface.attribute_only
+    rule: "Declaração pública usa #[route], #[middleware], #[app] e scope!; macro_rules antigos e mount_raw não existem na superfície."
+    test: legacy_declaration_surface_is_absent
+    oracle: derived
+    counterexample: "get_route! ou mount_raw ainda compila e oferece segunda forma de declarar a mesma operação."
+  - id: route.default.closed
+    rule: "AUTH default é Authenticated; EFFECT é derivado do método; cache público só é resolvido automaticamente em leitura pública; nenhum atalho desliga autoridade, CSRF ou headers."
+    test: safe_defaults_are_closed
+    oracle: derived
+    counterexample: "#[route(GET, \"/x\", \"a.b\")] compila como Public sem declaração explícita, ou Deserialize desliga CSRF."
+  - id: route.registry.compile_time_dedupe
+    rule: "scope! recusa método+path duplicados e identificadores de operação repetidos em const, antes do boot."
+    test: scope_rejects_duplicate_route_at_compile_time
+    oracle: derived
+    counterexample: "Duas rotas GET /x no mesmo scope! compilam e só falham em finish()."
+  - id: route.no_runtime_path_compiler
+    rule: "Sintaxe :id é traduzida em macro para o literal {id} do matchit; nenhum parser ou roteador próprio aparece em runtime."
+    test: colon_capture_becomes_matchit_path
+    oracle: derived
+    counterexample: "O adaptador interpreta :id com regex própria ou link interpola a captura manualmente."
+  - id: route.query.multivalue
+    rule: "Chave de query repetida devolve todos os valores tipados; ausência é vetor vazio e valor inválido é InvalidRequest."
+    test: queries_keep_repeated_values
+    oracle: derived
+    counterexample: "?tags=A&tags=B devolve apenas A, ou tag inválida entra no handler."
+  - id: route.middleware.after_authority
+    rule: "Middleware nomeado executa depois de origem/IP/CSRF e da decisão 304, e antes do handler; erro de middleware não executa efeito."
+    test: middleware_runs_after_authority_and_before_handler
+    oracle: derived
+    counterexample: "Middleware com efeito roda antes da checagem de origem ou continua depois de 304."
+  - id: route.origin.fail_closed
+    rule: "Origin presente e não conversível em str é negado; header ausente mantém o default da política."
+    test: non_utf8_origin_is_denied_by_the_gate
+    oracle: derived
+    counterexample: "Origin com bytes inválidos passa pelo gate e chega ao handler."
+  - id: route.bearer.verified_only
+    rule: "Sintaxe Authorization: Bearer não dispensa CSRF; só evidência verificada pelo authorizer muda a exigência."
+    test: bearer_header_is_not_authority_evidence
+    oracle: derived
+    counterexample: "Header bearer forjado em mutação autenticada executa o efeito sem CSRF."
+  - id: route.middleware.budgeted
+    rule: "Middleware roda sob o permit e o timeout da rota, depois de autoridade e do atalho 304."
+    test: middleware_runs_under_the_declared_timeout
+    oracle: derived
+    counterexample: "Middleware pendurado ignora TIMEOUT e não ocupa max_concurrent."
+  - id: route.cache.vary_aware
+    rule: "Validador de cache inclui Vary e os valores atuais desses headers; HANDLER_CACHE emite Vary."
+    test: validator_covers_declared_vary_values_in_stable_order
+    oracle: derived
+    counterexample: "If-None-Match da variante A devolve 304 para a variante B."
+  - id: route.asset.document_response
+    rule: "Documento selado com HANDLER_CACHE usa Asset::document_response: ETag/Repr-Digest/Content-Length, 200/304/412 e HEAD derivado sem lógica condicional no consumidor."
+    test: document_response_covers_conditional_head_and_digest
+    oracle: derived
+    counterexample: "Home e página solta reimplementam If-None-Match e esquecem If-Match."
+  - id: route.csp.static_scripts
+    rule: "CSP `same_origin` usa `Csp::STATIC`: `script-src 'self' 'nonce-...'` sem `strict-dynamic` e `style-src 'self' 'unsafe-inline'`; `csp = CAMINHO` permite hashes por página."
+    test: static_csp_allows_same_origin_scripts_without_strict_dynamic
+    oracle: derived
+    counterexample: "`strict-dynamic` ignora `'self'`, e nonce em `style-src` bloqueia atributos `style` de scripts legados."
+  - id: route.error.http_redacted
+    rule: "Envelope HTTP não expõe reproduce, hints de boot nem path cru de request; envelope de diagnóstico pode mantê-los."
+    test: http_envelope_does_not_leak_diagnostics_or_path
+    oracle: derived
+    counterexample: "Resposta 404 contém cargo test interno ou 405 ecoa path arbitrário."
+  - id: route.body.status_canonical
+    rule: "Corpo acima do limite é 413 não retryable; mídia não suportada é 415; sintaxe inválida é InvalidRequest."
+    test: declared_body_maps_media_size_and_syntax
+    oracle: derived
+    counterexample: "Corpo acima de body_bytes vira 400 ou 429 retryable."
+  - id: route.ctx.extension_typed
+    rule: "Ctx expõe leitura tipada de extensões e de valores declarados, sem parts_mut nem mapa mutável."
+    test: ctx_reads_middleware_extension
+    oracle: derived
+    counterexample: "Middleware insere User mas o handler só consegue ler por chave string ou não consegue ler."
+  - id: route.nonce.redacted
+    rule: "Debug de CspNonce não imprime o valor do nonce."
+    test: csp_nonce_debug_is_redacted
+    oracle: derived
+    counterexample: "format!(\"{:?}\", nonce) revela o nonce da resposta."
+  - id: route.path.syntax_closed
+    rule: "A macro recusa opcionais, regex, catch-all, ?/#, capturas duplicadas e mais de 26 capturas."
+    test: unsupported_path_syntax_is_rejected
+    oracle: derived
+    counterexample: ":[id]? compila e vira literal de matchit impossível ou ambíguo."
+  - id: route.middleware.qualified
+    rule: "Paths qualificados em middleware = [a::b] resoluem para o wrapper gerado no módulo a."
+    test: qualified_middleware_path_resolves
+    oracle: derived
+    counterexample: "auth::check procura __router_auy_middleware_check no módulo do chamador."
+  - id: route.app.global_middleware
+    rule: "#[app(middleware = [...])] aplica middleware global antes do despacho e fecha com Ok quando há rotas."
+    test: app_global_middleware_runs_once
+    oracle: derived
+    counterexample: "finish() falha com UnsafeManifest por configuração depois do mount."
+  - id: route.validation.before_effect
+    rule: "Quando body/query são declarados, o adaptador os valida antes do handler e expõe valores tipados pelo Ctx."
+    test: declared_body_query_are_validated_before_handler
+    oracle: derived
+    counterexample: "Payload inválido chega ao handler e grava no ledger."
+  - id: route.output.declared
+    rule: "output = T é projetado via Project antes da resposta, mantendo RouteResult como única assinatura de montagem."
+    test: declared_output_is_projected
+    oracle: derived
+    counterexample: "Registry registra Response mas o handler devolve um DTO não projetado."
 ---
+> Documentação derivada: [`README.md`](README.md), [`USAGE.md`](USAGE.md), [`SKILL.md`](SKILL.md),
+> [`llms.txt`](llms.txt) e [`llms-full.txt`](llms-full.txt). Em conflito, este manifesto vence.
 
 # Roteamento seguro e tipado
 
 Adaptador verificável do contrato AIOA sobre `axum`/`matchit`: operação nomeada e fechada,
 validação antes do efeito, autoridade por requisição e projeções derivadas do mesmo registro.
 O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapter`.
+
+## Superfície
+
+- **Entrada:** `#[app]` decora uma função construtora; `scope! { state, with, routes }` monta o registry e `#[app]` chama `finish() -> Result<App, RouteError>`.
+- **Contexto:** `Ctx<R>` é o extractor tipado, sempre o único argumento do handler gerado por `#[route]`.
+- **Entrega:** `App` implementa `Service<Request>`; `App::serve` é conveniência sobre ele. `mount`/`mount_raw` são costuras `doc(hidden)` para a macro e testes, não superfície.
+- **Headers do consumidor:** `Routes::with_response_headers([...])` antes de `mount` fornece defaults validados no boot; o handler continua livre para devolver `Response` com seus headers, e com `HANDLER_CACHE` os headers de representação são dele.
+- **Documentos selados:** com `HANDLER_CACHE`, `Asset::document_response(ctx.method(), ctx.headers())` produz `200`/`304`/`412`, `HEAD` sem corpo e os headers de representação; assets montados só saem com cache imutável quando a URL traz o `AssetVersion` exato gerado por `Asset::versioned_url()`, e URL divergente é `404`.
+- `#[route]` exige METHOD, infere o handler do último segmento de OP e resolve defaults fechados; `scope!` prova duplicidade em const antes do boot. `with:` configura o builder antes de qualquer mount.
 
 ## Estado
 
@@ -177,20 +440,51 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
   `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in.
 - Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params`. `axum::Handler`
   não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige
-  reimplementar o despacho do `axum` ou um lint de consumidor. `RouteSpec::Body` e `Output` são
-  projeções declaradas, não verificadas no `mount`.
+  reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são
+  declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta.
 - Sem `index.json`, golden ou sidecar: são derivados do CLI AIOA (`auy gen`), que não existe neste
   ambiente. Não são editados à mão.
-- Sem `ctx`: o comando de contexto pertence ao CLI AIOA, ausente aqui.
+- Sem `ctx` do CLI AIOA: `commands.context` é `./tools/verify.sh --json`, que imprime o catálogo de gates em JSON; não é `ctx --brief` (≤ 12.288 bytes, < 1 s). As oito perguntas e o orçamento seguem `not_run` (dono `auy-router`).
+
+## Estado de publicação
+
+- Versão `0.1.0` preparada para publicação; tag `v0.1.0` pendente.
+- Versão `0.2.0`: quebra total em relação a `0.1.0`, ainda não publicada.
+- Grafo publicado na ordem folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`. O parser/codegen vive no módulo privado `codegen` de `router-auy-macros`; o consumidor declara só `router-auy`. Enquanto `router-auy-macros` não estiver no registry, `pkg.check` e `pkg.dry_run` ficam `not_run` com dono `release`.
+- Upload ao crates.io não realizado nesta sessão; procedimento em [`docs/ops/README.md`](docs/ops/README.md).
+- Evidência do que foi medido e do que não foi em [`docs/evidence/README.md`](docs/evidence/README.md).
+
+## Contratos: origem e posse
+
+- `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido). `CacheClass` continua nomeado no crate de origem.
+- `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto: não é superfície pública do router. `diagnostic::Code::try_new` valida códigos apenas no teste de `error.rs`: também não é reexportado.
+- Próprios do router: `RouteSpec`, `RouteRegistry`, `RouteEntry`, `OperationId`, `PathParams`, `sealed::Sealed`, `Routes`, `App`, `Ctx`, `RouteResult`, `ResponsePolicy`, `CookiePolicy`, `Csp`, `CachePlan`, `ETag`, `Authorizer`, `CsrfConfig`, `RateLimiter`, `NonceSource`, `ConfirmationLedger`, `EffectRequest`/`EffectDecision`, `Asset`/`AssetKey`/`AssetSource`/`AssetVersion`, `Redirect`, `Teapot` e `SpecialFile`. Justificativa: são decisão de rota, autoridade por requisição e projeção `axum`, que não existem em `commons_auy`; só a política de cache reutilizável (`Visibility`/`CacheClass`) foi absorvida.
+
+## Telemetria
+
+`route.obs.function_timing` exige span DEBUG com `elapsed_ns` da costura `commons_auy::telemetry`, sem capturar argumentos de request. Os gates `obs.instrument.coverage`, `skip_all`, `targets` e `elapsed_ns` passam com os testes em `tests/observability.rs`, `tests/telemetry_timing.rs` e `tests/telemetry_zero_cost.rs`; a cobertura por função permanece `not_measured`.
+
+## Gates ausentes e pendências
+
+- `./tools/verify.sh` (sem `--strict`) é o gate local disponível: falhas acumuladas e `not_run` com dono e `required_at`. `--strict` promove esses `not_run` a falha e hoje encerra `false` por desenho; não é usado como selo de pronto.
+- `size.file_length` é gate executável: `tools/check-file-length.sh` falha qualquer arquivo editável acima de 500 linhas, inclusive testes, exemplos e documentação; gerados e lockfiles ficam de fora. Decisão em [ADR 0012](docs/adr/0012-limite-de-500-linhas-por-arquivo.md).
+- `csp = inline` emite `Csp::INLINE`: `'unsafe-inline'` em `script-src` sem nonce nem hash de script, para operação explicitamente declarada. O default continua `Csp::STRICT`; HTML selado com SRI usa `Csp::STATIC`; ADR 0013 registra o tradeoff.
+- Cache com hash canônico permite o preset de 1 ano imutável (`CachePlan::asset`/`ASSET_CACHE`); sem hash o teto é 86400 s e a macro recusa prazo maior. Decisão em [ADR 0014](docs/adr/0014-hash-de-invalidacao-para-cache-longo.md) e na norma global `docs/17`.
+- Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; a feature `multipart` é companion opcional. O limite efetivo é `BUDGET.body_bytes` (default 1 MB): `decode_declared` injeta `DefaultBodyLimit::max(limit)` antes da extração, substituindo os 2 MB do axum; acima dele a resposta é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md). Cobertura: `body_stream_yields_frames`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` e `multipart_decoder_rejects_body_over_route_budget`.
+
+- Gate de módulo/golden/CLI: `not_run`. Dono `auy-router`; `auy gen`/`ctx`/`verify` do CLI AIOA não existem neste workspace; nenhum derivado é editado à mão.
+- `OperationId` local: dono `auy-router`. Precisa de ADR e de construtor `const` em `commons_auy::operation` antes de virar reexport; este diff não move o tipo.
+- Atalhos de macro com autoridade implícita: **resolvido em 0.2.0** pela [ADR 0004](docs/adr/0004-superficie-v2-atributos.md). `#[route]` fecha auth por default e toda abertura é explícita; `get_route!`/`route!` saíram da superfície.
+- Feature `axum-adapter`: dono `auy-router`. `--no-default-features` remove macros, adaptador, `Ctx` e `serve`; validar com `cargo check -p router-auy --no-default-features`.
 
 ## Como mudar
-- Nova operação: `RouteSpec` com newtypes, orçamento e política declarados; link gerado pelo tipo.
+- Nova operação: `#[route]` com newtype de parâmetros e política declarada; handler com `Ctx<R>`; link gerado pelo tipo.
 - Nova propriedade de método: `MethodProperties` é a única fonte; nunca repetir `matches!`.
 - Novo arquivo especial: variante de `SpecialPath` com `MediaType` fixo; bytes do build, nunca disco.
 - Novo redirecionamento: `RedirectKind`, com `Location` sempre de `RouteSpec`/`PathParams`.
 - Novo header: política canônica no adaptador, ADR com população afetada e teste de ordem/golden.
-- Nova regra de cache: `public.cache` no manifesto do módulo consumidor; router apenas deriva
-  `ETag`/`Vary` e nunca inventa validador para resposta privada.
+- Novo header operacional: `with_response_headers([...])` com par validado; baseline é protegido e header do handler prevalece.
+- Nova regra de cache: `public.cache` no manifesto do módulo consumidor; o router gera `AssetVersion` para assets e deriva `ETag`/`Vary` para respostas, sem inventar validador para resposta privada.
 
 ## Não fazer
 - Não criar DSL de path, roteador próprio, `Response` própria ou `IntoResponse` paralelo.

@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: rotas duplicadas: mesmo método e path
+  --> tests/ui/scope_rejects_duplicate_route_at_compile_time.rs:22:13
+   |
+22 |     let _ = scope! { state: (), routes: [One, Two] };
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `main::_` failed here

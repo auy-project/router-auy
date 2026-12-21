@@ -1,8 +1,7 @@
 # O root: `auy` central
 
-O plano do root vive no repositório `auy`, em
-[`docs/design/05-root-e-pontes.md`](../../../auy/docs/design/05-root-e-pontes.md), porque o root
-é feito por fora deste módulo.
+O plano do root vive fora deste workspace (`auy/docs/design/05-root-e-pontes.md`); o arquivo não
+está disponível aqui e não é link verificado.
 
 Fronteira registrada aqui:
 
@@ -12,4 +11,7 @@ Fronteira registrada aqui:
   `ConfirmationLedger`/`EffectRequest`/`EffectDecision`, `WebMcpForm`/`AgentEvent`, `link` e
   `AssetSource`/`Asset`/`AssetKey` com `Routes::assets`.
 - Decisões aceitas: D1 router emite CSP; D2 vocabulário de protocolo no router; D3 `OperationId`
-  no router; D4 contrato declarativo + lint de consumidor; D5 sem override de método.
+  no router; D4 contrato declarativo + lint de consumidor; D5 `_method` só troca o método em rota
+  que declara `FormMethod`; sem declaração o POST permanece.
+
+Gates de módulo/golden/CLI: `not_run` (dono `auy-router`); próximo comando `./tools/verify.sh --strict`.

@@ -1,6 +1,7 @@
 # router-auy — plano de implementação
 
-> **Status: plano histórico, não contrato.** Norma: `MODULE.md` e `../../AIOA-thesis/`.
+> **Status: plano histórico, não contrato.** Norma: `MODULE.md`. A tese referenciada
+> fica fora deste workspace e não é verificada aqui.
 > O crate existe e o gate local está em `tools/verify.sh`; números e critérios ainda não
 > publicados continuam não medidos. O desenho de base está em [`../design/`](../design/);
 > este diretório não substitui os invariantes.
@@ -18,8 +19,8 @@ critério roda e passa; "código escrito" não é DoD.
 | Ordem | Documento | O que fixa |
 |---|---|---|
 | 1 | `MODULE.md` | invariantes e contrato do módulo |
-| 2 | [`../../AIOA-thesis/tese/07-confianca.md`](../../AIOA-thesis/tese/07-confianca.md) | fronteiras de linguagem, efeito e proveniência |
-| 3 | [`../../AIOA-thesis/tese/23-seguranca-operacional.md`](../../AIOA-thesis/tese/23-seguranca-operacional.md) | adaptador valida, destino autoriza |
+| 2 | `AIOA-thesis/tese/07-confianca.md` (fora do workspace) | fronteiras de linguagem, efeito e proveniência |
+| 3 | `AIOA-thesis/tese/23-seguranca-operacional.md` (fora do workspace) | adaptador valida, destino autoriza |
 | 4 | [`../design/03-rascunho-inicial.md`](../design/03-rascunho-inicial.md) | contrato mínimo e decisões D1–D17 |
 | 5 | [`../design/04-tres-frentes-e-fire-test.md`](../design/04-tres-frentes-e-fire-test.md) | frentes, estágios e necessidades N1–N14 |
 | 6 | [`../design/07-hardening-em-profundidade.md`](../design/07-hardening-em-profundidade.md) | CSRF, XSS, headers, IP, boot |
@@ -34,10 +35,10 @@ critério roda e passa; "código escrito" não é DoD.
 2. **ADR no mesmo diff.** Mudança de contrato, costura ou afrouxamento de default vem acompanhada
    da decisão.
 3. **Nenhum gate novo sem teste de remoção.** Se desligar não muda diff, erro ou custo, o gate sai.
-4. **`verify` é o único sinal de pronto.** Teste verde fora dele é informação.
-5. **Derivados nunca são editados à mão.** Golden, sidecar, índice e superfície saem de `auy gen`.
-6. **Orçamentos são do contrato.** ≤ 5 arquivos abertos, `ctx --brief` ≤ 12.288 bytes, `ctx` < 1 s,
-   `verify --strict` < 60 s, duas execuções idênticas.
+4. `./tools/verify.sh` (sem `--strict`) é o único sinal de pronto disponível: falhas acumuladas, `not_run` nomeado com dono e `required_at`. `--strict` hoje falha por promover os 19 `not_run`; teste verde fora do gate é informação.
+5. **Derivados nunca são editados à mão.** `auy gen` não existe aqui: golden, sidecar, índice e superfície estão `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
+6. **Orçamentos são do contrato.** `read_first` ≤ 5 arquivos, `./tools/verify.sh --strict` < 60 s,
+   duas execuções idênticas. `ctx` está `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
 7. **Sem dependência proibida no contrato.** Nada de `auy`, `auth-auy`, `template-auy` ou
    `html-auy` no crate de contrato; integração por porta no root.
 8. **Quem fica de fora.** Toda camada tocada responde à pergunta de exclusão e muda contrato ou
@@ -47,7 +48,7 @@ critério roda e passa; "código escrito" não é DoD.
 
 | Fase | Entrega | Gate de saída |
 |---|---|---|
-| P0 | base do módulo e do crate | `ctx --brief` dentro do orçamento e `cargo check` |
+| P0 | base do módulo e do crate | `read_first` ≤ 5 arquivos e `cargo check`; `ctx` `not_run` |
 | P1 | contrato selado | testes de tipo e `trybuild` selado |
 | P2 | montagem e registry fechado | `dispatch.unknown_operation_fails_loud` |
 | P3 | params tipados e link | `ui.path_string_rejected`, `link.renamed_route_breaks_compile` |
@@ -55,17 +56,25 @@ critério roda e passa; "código escrito" não é DoD.
 | P5 | política de resposta | `headers.canonical_order`, `cookie.scoped_by_root` |
 | P6 | autoridade e hardening | `auth.order_does_not_grant`, `csrf.before_effect` |
 | P7 | projeções de IA | `mcp.tool_outside_registry`, `projection.parity` |
-| P8 | derivados, golden e gates | `verify module=route --strict` duas vezes |
+| P8 | derivados, golden e gates | `./tools/verify.sh --strict` duas vezes; golden `not_run` |
 | P9 | medição e remoção | números com runner, commit e população |
 | P10 | integração ao `fire-test` | paridade observável e nenhum achado aberto |
 
 ## 5. Definição de pronto global
 
-- `cargo run -p auy -- verify module=route --strict` verde duas vezes seguidas, mesmo golden, < 60 s.
-- `ctx --brief` ≤ 12.288 bytes, ≤ 5 arquivos, termina em `verify`.
+- `./tools/verify.sh` (sem `--strict`): sinal local com `not_run` nomeado; `--strict` `false` por desenho, não selo de pronto.
+- `read_first` ≤ 5 arquivos; `ctx` `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
 - Cada invariante de `MODULE.md` tem teste nomeado e evidência.
 - Nenhuma ferramenta aberta no registro de funções.
-- `secrets.absent` verde com CLI e golden.
+- `secrets.absent` `not_run` com CLI e golden (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
 - Superfície de IA derivada do registry, com paridade provada entre projeções.
 - `fire-test` consome o router com paridade observável e achados de §2.6 fechados.
 - Toda medição publicada tem instrumento, `git_sha`, versão pinned e população.
+
+## 6. Gates ausentes
+
+| Gate | Estado | Dono | Próximo comando |
+|---|---|---|---|
+| módulo (`verify module=route --strict`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |
+| golden/sidecar (`auy gen --check`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |
+| CLI (`ctx`, `auy verify`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |

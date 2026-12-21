@@ -3,9 +3,9 @@
 > **Status: rascunho de desenho, não é contrato.** Norma: `MODULE.md` e `../AIOA-thesis/`.
 > Continua [`04-tres-frentes-e-fire-test.md`](04-tres-frentes-e-fire-test.md) e
 > [`07-hardening-em-profundidade.md`](07-hardening-em-profundidade.md); não os substitui.
-> Fontes da tese: [`07-confianca.md`](../../AIOA-thesis/tese/07-confianca.md),
-> [`23-seguranca-operacional.md`](../../AIOA-thesis/tese/23-seguranca-operacional.md).
-> Prova de consumo: [`../fire-test/`](../../fire-test/README.md).
+> Fontes da tese (fora do workspace): `AIOA-thesis/tese/07-confianca.md`,
+> `23-seguranca-operacional.md`.
+> Prova de consumo (fora do pacote): `fire-test/README.md`.
 
 ## 0. Veredito
 

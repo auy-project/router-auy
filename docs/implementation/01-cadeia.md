@@ -3,6 +3,9 @@
 Ordem de dependência, não de desejo. Cada fase termina com o critério de validação rodando; fase
 seguinte não começa com teste vermelho não resolvido.
 
+> Gates `auy gen`, `ctx` e `verify module=route --strict` não existem neste workspace: estão `not_run`
+> com dono `auy-router`; o comando disponível é `./tools/verify.sh` (sem `--strict`).
+
 ```mermaid
 flowchart LR
   P0[P0 Base] --> P1[P1 Contrato]
@@ -36,8 +39,8 @@ flowchart LR
 
 - [ ] `cargo check -p router-auy` verde.
 - [ ] `cargo tree -p router-auy` não lista os crates proibidos.
-- [ ] `cargo run -p auy -- ctx module=route --brief` termina em `repo verify module=route`.
-- [ ] `ctx --brief | wc -c` ≤ 12.288 bytes e ≤ 5 arquivos abertos.
+- [ ] `read_first` ≤ 5 arquivos; `ctx` `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
+- [ ] `./tools/verify.sh --strict` < 60 s e duas execuções idênticas.
 - [ ] Todo caminho de `read_first` existe (teste de script, não inspeção).
 - [ ] Nenhum `Response` ou `IntoResponse` próprio no crate.
 - [ ] `mount.test` resolvido: arquivo real ou teste colocalizado (ADR-route-009).
@@ -48,7 +51,7 @@ flowchart LR
 |---|---|
 | `cargo check -p router-auy` | verde |
 | `cargo tree -p router-auy` | sem `auy`, `auth-auy`, `html-auy`, `template-auy` |
-| `cargo run -p auy -- ctx module=route --brief \| wc -c` | ≤ 12.288 |
+| `read_first` ≤ 5 arquivos (via `./tools/verify.sh --strict`) | ≤ 5 arquivos; `ctx` `not_run` |
 
 **Depende de:** nada. **Risco:** R7 (read_first).
 
@@ -96,11 +99,11 @@ flowchart LR
 
 **Entregáveis.**
 
-- `Routes<S>` com `new`, `mount`, `merge`, `finish`.
-- `mount` só compila se o primeiro extractor for `R::Params` (trait próprio se `SecondElementIs`
-  não for público na versão pinada).
+- `Routes<S>` com `new`, `mount`, `mount_raw`, `finish`.
+- `mount` infere a operação de `Ctx<R>` e envolve o handler em um decorator; `mount_raw` aceita tuplas de extractors do axum.
 - `RouteEntry` com `OperationId`, método, path, requisito de auth, efeito e orçamento.
-- `finish() -> Result<axum::Router<S>, RouteError>`; registry imutável em `Arc<[RouteEntry]>`.
+- `finish() -> Result<App, RouteError>`; registry imutável em `Arc<[RouteEntry]>`.
+- `App` é `Service<Request>`; `serve` é método sobre ele, sem `Router` cru público.
 - Mapeamento `404`/`405` para `unmatched.operation`, com `Allow` no `405`.
 
 **DoD.**
@@ -150,7 +153,7 @@ flowchart LR
 
 | Comando | Esperado |
 |---|---|
-| `cargo test -p router-auy --test trybuild` | quatro casos compile-fail esperados |
+| `cargo test -p router-auy --test trybuild` | sete casos compile-fail esperados |
 | `cargo nextest run -E 'package(router-auy)' -- link.` | verde |
 | `rg -n 'format!\("/' src` | vazio |
 
@@ -222,7 +225,7 @@ flowchart LR
 - [ ] `assets.unknown_key_404`.
 - [ ] `assets.path_traversal_rejected`: `../`, `%2e%2e`, `\`, NUL.
 - [ ] `assets.head_no_body_read`: `HEAD` não lê o corpo.
-- [ ] `repo gen --check` byte-idêntico; sidecar com oito chaves na ordem fixa.
+- [ ] Golden/sidecar `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`); nenhum derivado editado à mão.
 
 **Validação.**
 
@@ -230,7 +233,7 @@ flowchart LR
 |---|---|
 | `cargo nextest run -E 'package(router-auy)' -- headers.` | verde |
 | `cargo nextest run -E 'package(router-auy)' -- assets.` | verde |
-| `cargo run -p auy -- gen module=route --check` | sem diff |
+| `./tools/verify.sh --strict` | golden `not_run` (dono `auy-router`) |
 
 **Depende de:** P4. **Decisões:** R5, D-A2, D-A3, D-A4; ADR-route-002, 003, 004.
 
@@ -324,16 +327,16 @@ flowchart LR
 
 **Entregáveis.**
 
-- Golden e sidecar gerados por `auy gen`; registry dump (superfície) derivado.
-- `gen --check`, `secrets.absent`, `ctx` orçado, `verify module=route --strict`.
+- Golden e sidecar: `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`); registry dump (superfície) derivado, nunca editado à mão.
+- `./tools/verify.sh`, `secrets.absent` e orçamento de `read_first` são os gates locais; `--strict` encerra `false` por `not_run`.
 - ADRs no mesmo diff das mudanças de contrato.
 - Teste de remoção para todo gate tocado.
 
 **DoD.**
 
-- [ ] `verify module=route --strict` verde duas vezes seguidas, mesmo `golden_sha256`, < 60 s.
-- [ ] `ctx --brief` ≤ 12.288 bytes, ≤ 5 arquivos, < 1 s.
-- [ ] `gen --check` sem diff; nenhum derivado editado à mão.
+- [ ] `./tools/verify.sh` (sem `--strict`) é o sinal local; `--strict` não é selo de pronto (golden `not_run`, dono `auy-router`).
+- [ ] `read_first` ≤ 5 arquivos; `ctx` `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
+- [ ] Golden `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`); nenhum derivado editado à mão.
 - [ ] `secrets.absent` verde, com teste de remoção (falso positivo, falso negativo, `value_echoed:false`).
 - [ ] Nenhum caminho absoluto, timestamp gerado ou UUID em golden/ctx.
 - [ ] Toda ADR disparada está no diff (`verify.only_gate`).
@@ -343,9 +346,9 @@ flowchart LR
 
 | Comando | Esperado |
 |---|---|
-| `cargo run -p auy -- verify module=route --strict` (duas vezes) | verde, mesmo golden |
-| `cargo run -p auy -- ctx module=route --brief \| wc -c` | ≤ 12.288 |
-| `cargo run -p auy -- gen module=route --check` | sem diff |
+| `./tools/verify.sh` (sem `--strict`) | falhas acumuladas e `not_run` nomeado; `--strict` `false` por desenho |
+| `read_first` ≤ 5 arquivos | ≤ 5 arquivos; `ctx` `not_run` |
+| golden `not_run` (dono `auy-router`) | próximo comando `./tools/verify.sh --json` |
 
 **Depende de:** P7.
 
@@ -358,7 +361,7 @@ flowchart LR
 **Entregáveis.**
 
 - Baseline `axum` equivalente (mesmas rotas, sem o contrato) e `router-auy` no mesmo runner.
-- `auy measure`: p50/p95/p99, erro, CPU, RSS, alocações, `git_sha`, versões pinadas, população.
+- Medição local: p50/p95/p99, erro, CPU, RSS, alocações, `git_sha`, versões pinadas, população. `auy measure` `not_run` (dono `auy-router`).
 - Teste de remoção por mecanismo: registry, condicional, CSRF, projeções, superfície derivada.
 - Relatório de decisão: manter, encolher ou remover.
 
@@ -374,8 +377,8 @@ flowchart LR
 
 | Comando | Esperado |
 |---|---|
-| `./run.sh measure` ou `auy measure` | relatório com proveniência |
-| `cd ../AIOA-thesis/tese/exemplos && ./medir.sh` | quando aplicável |
+| medição local | `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`) |
+| tese fora deste workspace | `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`) |
 
 **Depende de:** P8.
 

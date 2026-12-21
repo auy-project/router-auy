@@ -1,44 +1,26 @@
-[package]
-name = "router-auy"
-version = "0.1.0"
+# Workspace do módulo `route`: superfície, macros e ponte proc-macro.
+
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.92"
 license = "MIT OR Apache-2.0"
-description = "Roteamento seguro e tipado sobre axum"
-publish = false
-resolver = "3"
+repository = "https://github.com/auy-project/router-auy"
+readme = "README.md"
+keywords = ["web", "auy"]
+categories = ["web-programming"]
+publish = ["crates-io"]
 
-[features]
-default = ["axum-adapter", "serve"]
-axum-adapter = ["dep:axum", "dep:matchit", "dep:tokio", "dep:tower"]
-serve = ["axum-adapter", "axum/tokio", "tokio/net"]
+[workspace.dependencies]
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "3.0", features = ["full", "parsing", "printing", "proc-macro", "derive"] }
 
-[dependencies]
-axum = { version = "0.8.9", optional = true, features = ["json"] }
-bytes = "1"
-hex = "0.4"
-hmac = "0.12"
-http = "1"
-http-body = "1"
-httpdate = "1"
-ipnet = "2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-sha2 = "0.10"
-subtle = "2"
-matchit = { version = "0.8", optional = true }
-tokio = { version = "1", optional = true, features = ["time", "sync"] }
-tower = { version = "0.5", optional = true }
-thiserror = "2"
-
-[dev-dependencies]
-http-body-util = "0.1"
-proptest = "1"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
-tower = { version = "0.5", features = ["util"] }
-trybuild = "1"
-
-[lints.rust]
+[workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
 unused_qualifications = "deny"
@@ -57,10 +39,15 @@ noop_method_call = "deny"
 unused_import_braces = "deny"
 variant_size_differences = "warn"
 
-[lints.rustdoc]
+[workspace.lints.rustdoc]
 broken_intra_doc_links = "deny"
+unused_footnote_definition = "deny"
 
-[lints.clippy]
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+redundant_homepage = "deny"
+
+[workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 correctness = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }
@@ -70,12 +57,10 @@ perf = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 nursery = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
-
 module_name_repetitions = "allow"
 similar_names = "allow"
 many_single_char_names = "allow"
 min_ident_chars = "allow"
-
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
@@ -88,7 +73,8 @@ cast_sign_loss = "deny"
 cast_possible_wrap = "deny"
 cast_precision_loss = "deny"
 disallowed_types = "deny"
-disallowed_methods = "deny"
+disallowed_macros = "deny"
+disallowed_fields = "deny"
 print_stdout = "deny"
 print_stderr = "deny"
 todo = "deny"
@@ -108,22 +94,21 @@ fn_params_excessive_bools = "deny"
 struct_excessive_bools = "deny"
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
-
-missing_const_for_fn = "allow"
+excessive_nesting = "warn"
+assert_is_empty = "allow"
 missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+missing_const_for_fn = "allow"
 must_use_candidate = "allow"
 return_self_not_must_use = "allow"
 needless_pass_by_value = "allow"
-
 large_enum_variant = "deny"
 result_large_err = "warn"
 large_types_passed_by_value = "warn"
 large_stack_arrays = "deny"
 large_stack_frames = "warn"
 large_futures = "warn"
-
-[lints.cargo]
-unused_dependencies = "deny"
+missing_safety_doc = "warn"
 
 [profile.release]
 overflow-checks = true
@@ -140,7 +125,3 @@ debug-assertions = true
 inherits = "release"
 strip = "none"
 debug = 1
-
-[[bench]]
-name = "overhead"
-harness = false

@@ -226,7 +226,7 @@ Norte: Hono para ergonomia; contrato atual em `MODULE.md` e `README.md` manda no
 | Multimatch em ordem de registro como precedência | **ADR** | `_ref/hono/src/router/common.case.test.ts:316-334` | queremos middlewares globais rodando antes, mas precedência por ordem de código é frágil; decidir entre ordem de registro e especificidade |
 | Registro dinâmico aberto | **Rejeitar** | `_ref/hono/src/hono-base.ts:135-150` | viola `route.registry.closed`; o registry fechado é a razão do erro `unmatched.operation` |
 | Parâmetro como `string` | **Rejeitar** | `_ref/hono/src/request.ts:94-127` | viola `route.typed.params`; capturas devem ser newtypes validados |
-| DSL `:id` / `:id{regex}` e roteador próprio (RegExp/Trie) | **Rejeitar** | `_ref/hono/src/router/reg-exp-router/node.ts:55-150` | viola `route.no_path_compiler`; `axum`/`matchit`/`TypedPath` são a única verdade |
+| DSL `:id` sem regex | **Adotar a forma em macro** | `_ref/hono/src/router/reg-exp-router/node.ts:55-150` | `#[route]` traduz para `{id}` do matchit; nenhum roteador próprio em runtime. Regex `:id{...}` continua rejeitada |
 | Regex do usuário no path | **Rejeitar** | `_ref/hono/src/router/reg-exp-router/node.ts:80-102` | ambiguidade e risco de ReDoS; `matchit` já rejeita conflito |
 | `HEAD` executando `GET` | **Rejeitar** | `_ref/hono/src/hono-base.ts:348-351` | viola `route.conditional.before_use_case`; HEAD e 304 devem resolver antes do caso de uso |
 | `validator` como middleware opt-in | **Rejeitar a forma, adotar a ergonomia** | `_ref/hono/src/validator/validator.ts:128-184` | viola `route.validation.before_effect`; manter `Json<T>`/`Form<T>` tipados, aplicados pelo adaptador |
@@ -297,8 +297,8 @@ impl<R> Routes<R> {
 
 // Uso: sem macro, encadeado como Hono.
 let app = Routes::new()
-    .mount::<GetUser, _>(get_user)
-    .mount::<CreateUser, _>(create_user)
+    .mount(get_user)
+    .mount(create_user)
     .nest("/api", api_routes())
     .finish();
 

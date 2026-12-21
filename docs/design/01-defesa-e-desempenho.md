@@ -22,7 +22,7 @@
 | `route.headers.canonical` | CSP, Referrer-Policy, X-Content-Type-Options e frame-ancestors derivados no adaptador, não escolhidos no handler | `headers.canonical_order` |
 | `route.cookie.scoped` | Cookies com `__Host-`, `HttpOnly`, `Secure`, `SameSite`; valor e destino nunca escolhidos pelo chamador | `cookie.scoped_by_root` |
 | `route.validation.before_effect` | Input validado no adaptador antes do caso de uso; campos não declarados descartados | `boundary.input_before_use_case` |
-| `route.no_path_compiler` | Sem roteador, parser de path ou DSL próprios: axum, matchit e `TypedPath` são a única verdade | `boundary.imports` |
+| `route.no_runtime_path_compiler` | Sem roteador ou parser em runtime: `:id` é traduzido em macro para o literal `{id}`; axum, matchit e `PathParams::to_uri()` são a única verdade | `boundary.imports` |
 | `route.conditional.before_use_case` | `If-None-Match` e `HEAD` resolvidos antes do caso de uso; `304` não toca banco nem renderiza | `cache.conditional_skips_use_case` |
 
 `MODULE.md` é o único lugar com front matter (`AGENTS.md:33`). Nenhum campo `a11y.*` ou `security.*` entra em contrato, golden ou `ctx` (`AGENTS.md:41`); a defesa vive nos invariantes e no comportamento do adaptador, não em metadado de segurança.

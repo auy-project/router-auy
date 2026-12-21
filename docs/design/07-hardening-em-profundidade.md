@@ -3,10 +3,9 @@
 > **Status: rascunho de desenho, não é contrato.** Norma: `MODULE.md` e `../AIOA-thesis/`.
 > Continua [`04-tres-frentes-e-fire-test.md`](04-tres-frentes-e-fire-test.md) §2 e §3 e
 > [`05-dez-pontos-e-web-vitals.md`](05-dez-pontos-e-web-vitals.md); não os substitui.
-> Fontes do framework: [`../FRAMEWORK/docs/design/03-cdn-e-edge.md`](../../FRAMEWORK/docs/design/03-cdn-e-edge.md),
-> [`05-desempenho-e-resiliencia.md`](../../FRAMEWORK/docs/design/05-desempenho-e-resiliencia.md),
-> [`06-webmcp-e-mcp.md`](../../FRAMEWORK/docs/design/06-webmcp-e-mcp.md).
-> Prova de consumo: [`../fire-test/`](../../fire-test/README.md).
+> Fontes do framework (fora do pacote): `FRAMEWORK/docs/design/03-cdn-e-edge.md`,
+> `05-desempenho-e-resiliencia.md`, `06-webmcp-e-mcp.md`.
+> Prova de consumo (fora do pacote): `fire-test/README.md`.
 
 ## 0. Veredito
 
@@ -178,7 +177,7 @@ fail-open ou fail-closed quando o limitador satura é declarada, não implícita
 | `Vary` ausente onde a política lê header | cache poisoning |
 | compressão em resposta autenticada com segredo + input do atacante | BREACH |
 | origem declarada sem TLS/ HSTS no edge | downgrade |
-| `Vary: *` ou `immutable` em URL sem hash | cache inútil ou conteúdo errado |
+| `Vary: *` ou `immutable` em URL sem `?v=` canônico | cache inútil ou conteúdo errado |
 | ferramenta WebMCP exposta sem `exposedTo`/`fromOrigins` e sem `tools` policy | exposição a origin alheia |
 
 ## 9. Postura por origem (zero-instance)

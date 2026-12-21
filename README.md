@@ -1,79 +1,79 @@
 # router-auy
 
-> **Estado:** implementação local em andamento. Existe o crate `router-auy` neste diretório, ainda sem publicação nem release.
-Plano de adesão AIOA (rascunho): [`docs/design/00-plano-aioa.md`](docs/design/00-plano-aioa.md).
-Defesa e desempenho (rascunho): [`docs/design/01-defesa-e-desempenho.md`](docs/design/01-defesa-e-desempenho.md).
-Integração com IA (rascunho): [`docs/design/02-integracao-ia-profunda.md`](docs/design/02-integracao-ia-profunda.md).
-Síntese das referências e rascunho inicial: [`docs/design/03-rascunho-inicial.md`](docs/design/03-rascunho-inicial.md).
-Três frentes (ergonomia, HTTP/CDN, IA) e a prova do fire-test: [`docs/design/04-tres-frentes-e-fire-test.md`](docs/design/04-tres-frentes-e-fire-test.md).
-Web Vitals e os dez pontos de entrega: [`docs/design/05-dez-pontos-e-web-vitals.md`](docs/design/05-dez-pontos-e-web-vitals.md).
-Hardening em profundidade (CSRF, XSS, headers, IP, escopo): [`docs/design/07-hardening-em-profundidade.md`](docs/design/07-hardening-em-profundidade.md).
-Adaptador, conformidade e revisão dos desenhos: [`docs/design/08-adaptador-e-conformidade.md`](docs/design/08-adaptador-e-conformidade.md).
-Arquivos especiais (robots, sitemap, well-known, IA): [`docs/design/09-arquivos-especiais.md`](docs/design/09-arquivos-especiais.md).
-URL canônica e identidade de página: [`docs/design/10-url-canonica-e-identidade.md`](docs/design/10-url-canonica-e-identidade.md).
-Headers HTTP e entrega com Caddy: [`docs/design/11-headers-e-politica-de-resposta.md`](docs/design/11-headers-e-politica-de-resposta.md).
-Entrega de scripts, hints HTTP e workers: [`docs/design/12-entrega-de-scripts-e-hints.md`](docs/design/12-entrega-de-scripts-e-hints.md).
-Métodos HTTP, status e propriedades: [`docs/design/13-metodos-e-status-http.md`](docs/design/13-metodos-e-status-http.md).
-418 I'm a teapot (piada opt-in endurecida): [`docs/design/14-teapot-418.md`](docs/design/14-teapot-418.md).
-Plano de implementação (cadeia, DoD, validação, fire-test): [`docs/implementation/README.md`](docs/implementation/README.md).
+[![crates.io](https://img.shields.io/crates/v/router-auy.svg)](https://crates.io/crates/router-auy) [![docs.rs](https://docs.rs/router-auy/badge.svg)](https://docs.rs/router-auy) [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-2b3a42)](LICENSE-MIT) [![Rust](https://img.shields.io/badge/rust-1.92%2B-DEA584)](https://www.rust-lang.org/)
 
-Roteamento SSR seguro e tipado: o matcher é [`axum`/`matchit`](https://docs.rs/matchit/latest/matchit/), a tipagem de caminho é o contrato selado `PathParams` (o consumidor implementa com newtypes; `TypedPath` é uma implementação possível, não uma dependência). O projeto não cria DSL de rotas nem segundo roteador.
+Roteamento seguro e tipado sobre `axum`: uma macro declara a operação, um `Ctx<R>` atende a requisição e o registry é fechado antes do efeito.
 
-## Fronteira
+**Estado:** `0.2.0`, quebra total em relação a `0.1.0`, ainda não publicada. Nenhum upload ao crates.io foi feito nesta sessão.
 
-- **Entra:** `RouteSpec` por operação, links tipados, registry fechado, política de headers/cookies, validação de input antes do caso de uso, derivação de `HEAD` a partir de `GET`, `OPTIONS` da rota e `304` condicional.
-- **Não entra:** manipulação de `String` de path no handler, autorização global por ordem de middleware, `Response` própria, `IntoResponse` próprio.
-- **Sentido da dependência:** `router-auy` adapta o `axum`; não conhece regras de negócio, HTML, CSS ou banco.
+## Instalação
 
-## Contrato mínimo
-
-```rust
-pub trait RouteSpec: sealed::Sealed {
-    const OP: OperationId;
-    const METHOD: Method;
-    const AUTH: AuthRequirement;               // Public | Authenticated
-    const EFFECT: EffectClass;                 // ReadOnly | Mutating | Consequential
-    type Params: PathParams;                   // newtypes; PATH mora aqui
-    type Body: DeserializeOwned;
-    type Output: Project;
-}
-pub fn mount<R: RouteSpec, H, T>(routes: Routes<S>, handler: H) -> Routes<S>;
-pub fn link<R: RouteSpec>(params: &R::Params) -> Result<axum::http::Uri, RouteError>;
+```toml
+[dependencies]
+router-auy = "0.2.0"
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
-## Ergonomia
+Features padrão: `axum-adapter` e `serve`; o contrato puro compila com `--no-default-features`.
+O consumidor declara apenas `router-auy`: `router-auy-macros` é o companion interno que contém parser/codegen e é reexportado pela superfície.
 
-`Routes::new(state)` guarda o estado do composition root; `finish()` devolve
-`App<()>`, que serve por `App::serve(listener)` ou `Service`. `assets("/", ...)`
-monta na raiz.
+## Uso mínimo
 
 ```rust
-use router_auy::adapter::{Ctx, RouteResult};
+use router_auy::prelude::*;
 
-async fn search(ctx: Ctx<SearchParams>) -> RouteResult {
-    let query = ctx.query::<Query>().await?;
-    // ...
+#[route(GET, "/busca", "site.search", auth = public)]
+#[derive(Deserialize)]
+struct Search;
+
+async fn search(_: Ctx<Search>) -> RouteResult {
+    Ok(axum::response::Response::new(axum::body::Body::empty()))
 }
 
-let app = Routes::new(state)
-    .mount::<SearchParams, _, _>(search)
-    .finish();
+#[app]
+fn app() -> Result<App, RouteError> {
+    scope! { state: (), routes: [Search] }
+}
 ```
 
-`get_route!` cobre `GET` estático; `route!` completa um tipo de parâmetros
-existente e aceita método, auth, efeito, corpo, saída, content type e constantes
-extras. `RouteResult<T>` é `Result<T, RouteError>`.
+Exemplo executável: [`crates/router-auy/examples/minimal.rs`](crates/router-auy/examples/minimal.rs).
 
-`Ctx<R>` é o extractor tipado, sempre o último argumento: params, headers,
-método, URI e cookie. `query`, `json`, `form`, `bytes`, `nonce` e `client_ip`
-consomem o restante da requisição.
+## Cache de assets
 
-## Invariantes
+`AssetVersion` é gerado pelo `router-auy` a partir do SHA-256 do conteúdo:
 
-`route.typed.params` · `route.registry.closed` · `route.link.typed` · `route.headers.canonical` (`Content-Security-Policy`, `Referrer-Policy`, `X-Content-Type-Options`, `frame-ancestors`) · `route.cookie.scoped` (`__Host-`, `HttpOnly`, `Secure`, `SameSite`, valor nunca escolhido pelo request) · `route.validation.before_effect` · `route.no_path_compiler` · `route.conditional.before_use_case` (`If-None-Match`/`HEAD` → `304` sem banco).
+```rust
+use router_auy::asset::Asset;
 
-Conflito global de rotas é teste no manifesto, não macro própria. Limite conhecido: o primeiro
-extractor do handler ser `R::Params` não é imposto pelo tipo (o `Handler` do `axum` fixa a aridade
-antes da checagem); capturas órfãs e `Path<String>` ainda compilam.
+let css = Asset::new(include_bytes!("site.css"), "text/css", None).expect("asset válido");
+let url = css.versioned_url("/V2/assets/site.css"); // ?v=<prefixo sha256>
+```
 
-Contrato completo e "Não fazer" em [`MODULE.md`](MODULE.md).
+Sem `AssetVersion`, o teto é 86400 s (1 dia). Com hash canônico, o router permite o preset típico de 1 ano imutável: `CachePlan::asset(version)` e `ASSET_CACHE` emitem `public, max-age=31536000, immutable`. A URL precisa trazer `?v=` exatamente igual a `css.version()`; sem versão ou com valor divergente o asset responde `404`, sem rebaixamento silencioso. A macro só emite prazo curto.
+
+## Corpo e uploads
+
+`Ctx::body_stream()` entrega os frames do corpo sem carregar a representação inteira em memória.
+Para `multipart/form-data`, habilite a feature `multipart`, implemente `FromMultipart` e declare
+`body_decoder = router_auy::multipart::decode::<T>` na rota. Para arquivos grandes, use `field.chunk()` e declare `budget`: o limite efetivo é `BUDGET.body_bytes`, não os 2 MB do axum. O decoder padrão (JSON/urlencoded) e as demais rotas não mudam. Detalhes em [`USAGE.md`](USAGE.md).
+
+## Documentação
+
+- [`MODULE.md`](MODULE.md) — contrato; [`USAGE.md`](USAGE.md) — guia de uso.
+- [`SKILL.md`](SKILL.md), [`llms.txt`](llms.txt) e [`llms-full.txt`](llms-full.txt) — material para agentes.
+- [`CHANGELOG.md`](CHANGELOG.md) — histórico; [`docs/README.md`](docs/README.md) — mapa da documentação.
+
+## Verificação
+
+```sh
+./tools/verify.sh
+cargo test --workspace --all-features --locked
+cargo test --workspace --no-default-features --locked
+```
+
+`./tools/verify.sh --json` imprime o catálogo de gates. `--strict` encerra `false` enquanto houver `not_run`: não é selo de pronto.
+
+## Licença
+
+MIT OR Apache-2.0 — [`LICENSE-MIT`](LICENSE-MIT) e [`LICENSE-APACHE`](LICENSE-APACHE).

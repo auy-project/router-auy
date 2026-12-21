@@ -4,8 +4,7 @@
 
 1. **Verdade mínima.** Manifesto, contrato e teste são a verdade; índice, golden e superfície são
    derivados com hash.
-2. **Gate único.** `cargo run -p auy -- verify module=route --strict` é o único sinal de pronto.
-   Teste verde fora dele é informação.
+2. **Gate local.** `./tools/verify.sh` (sem `--strict`) é o sinal disponível: falhas acumuladas e `not_run` com dono. `--strict` encerra `false` por desenho e não é selo de pronto; teste verde fora dele é informação.
 3. **Falha antes do erro.** O invariante existe como teste nomeado antes da implementação que o
    poderia violar.
 4. **Erro que ensina.** Todo erro tem `code`, `message`, `reproduce` e opções válidas quando a
@@ -17,16 +16,16 @@
 
 | Fase | Comando de saída | Critério |
 |---|---|---|
-| P0 | `cargo check -p router-auy`; `ctx module=route --brief \| wc -c` | verde; ≤ 12.288 bytes |
+| P0 | `cargo check -p router-auy`; `read_first` ≤ 5 arquivos | verde; `ctx` `not_run` |
 | P1 | `cargo nextest run -E 'package(router-auy)'`; `cargo test -p router-auy --test trybuild` | tipos e selo |
 | P2 | `cargo nextest run -E 'package(router-auy)' -- dispatch.` | registry fechado |
-| P3 | `cargo test -p router-auy --test trybuild` | quatro compile-fail |
+| P3 | `cargo test -p router-auy --test trybuild` | sete compile-fail |
 | P4 | `cargo nextest run -E 'package(router-auy)' -- cache.` | contador zero |
-| P5 | `cargo nextest run -E 'package(router-auy)' -- headers.`; `auy gen module=route --check` | golden estável |
+| P5 | `cargo nextest run -E 'package(router-auy)' -- headers.`; `./tools/verify.sh --strict` | golden `not_run` (dono `auy-router`) |
 | P6 | `cargo nextest run -E 'package(router-auy)' -- csrf.`; `-- boot.`; `-- proxy.` | ordem e boot |
 | P7 | `cargo nextest run -E 'package(router-auy)' -- mcp.`; `-- agent.`; `-- projection.parity` | projeções |
-| P8 | `auy verify module=route --strict` (duas vezes) | verde, mesmo golden, < 60 s |
-| P9 | `auy measure` | números com proveniência |
+| P8 | `./tools/verify.sh` (sem `--strict`) | `not_run` nomeado; `--strict` `false` por desenho |
+| P9 | medição local | `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`) |
 | P10 | comando do `fire-test` (README) + prova no browser | paridade observável |
 
 ## 3. Matriz de conformidade
@@ -45,7 +44,7 @@ Cada obrigação de [`../design/08-adaptador-e-conformidade.md`](../design/08-ad
 | Orçamento declarado | `budget.exceeded_before_effect`, `agent.sse_budget_closes` | P6, P7 |
 | Erro que ensina | `errors.structured`, `dispatch.fail_loud` | P2 |
 | Default seguro | `boot.rejects_unsafe_manifest`, `headers.canonical_order`, `cookie.scoped_by_root` | P5, P6 |
-| Proveniência do servido | `assets.unknown_key_404`, `gen --check` | P5, P8 |
+| Proveniência do servido | `assets.unknown_key_404`, golden `not_run` (dono `auy-router`) | P5, P8 |
 | Redação antes da projeção | `secrets.absent` + teste de remoção | P8 |
 | Uma operação, N projeções | `projection.parity` | P7 |
 
@@ -53,8 +52,8 @@ Cada obrigação de [`../design/08-adaptador-e-conformidade.md`](../design/08-ad
 
 | Recurso | Limite | Fonte |
 |---|---|---|
-| Arquivos abertos por `ctx` | ≤ 5 | `MODULE.md` / tese |
-| `ctx --brief` | ≤ 12.288 bytes | tese |
+| `read_first` | ≤ 5 arquivos | `MODULE.md` |
+| `ctx --brief` | `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`) | tese |
 | Tempo de `ctx` | < 1 s | tese |
 | `verify --strict` | < 60 s | tese |
 | Costuras | ≤ 3 | tese |
@@ -122,13 +121,21 @@ Sem comando, commit e resultado, a fase está aberta.
 
 ## 9. Definição de pronto global
 
-- [ ] `verify module=route --strict` verde duas vezes, mesmo golden, < 60 s.
-- [ ] `ctx --brief` ≤ 12.288 bytes, ≤ 5 arquivos, < 1 s.
+- [ ] `./tools/verify.sh` (sem `--strict`): falhas acumuladas e `not_run` com dono; `--strict` não é selo.
+- [ ] `read_first` ≤ 5 arquivos; `ctx` `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
 - [ ] Cada invariante de `MODULE.md` tem teste nomeado e evidência.
 - [ ] Nenhuma ferramenta aberta no registro de funções.
 - [ ] `secrets.absent` verde com teste de remoção.
-- [ ] Nenhum derivado editado à mão; `gen --check` sem diff.
+- [ ] Golden `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`); nenhum derivado editado à mão.
 - [ ] Nenhuma dependência proibida no contrato.
 - [ ] Projeções de IA com paridade provada.
 - [ ] `fire-test` integrado com paridade e achados fechados.
 - [ ] Medições com instrumento, runner, commit e população.
+
+## 10. Gates ausentes
+
+| Gate | Estado | Dono | Próximo comando |
+|---|---|---|---|
+| módulo (`verify module=route --strict`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |
+| golden/sidecar (`auy gen --check`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |
+| CLI (`ctx`, `auy verify`) | `not_run` | `auy-router` | `./tools/verify.sh --strict` |

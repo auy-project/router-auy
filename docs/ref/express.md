@@ -33,7 +33,7 @@ O `Router` guarda duas coisas distintas: a pilha de camadas e um mapa `params` d
 
 - O `Router` raiz é criado preguiçosamente e lê `case sensitive routing` e `strict routing` das settings do app (`_ref/express/lib/application.js:68-80`).
 - `app.use(path?, ...fns)` delega a `router.use`; achata arrays de middleware e, quando o argumento é um app Express (`fn.handle && fn.set`), monta um sub-app em vez de registrar a função crua (`_ref/express/lib/application.js:190-244`).
-- `app.get/post/...` passam por `app.route(path)`, que delega a `router.route`, e depois por `route[method](...handlers)` (`_ref/express/lib/application.js:256-258`, `:471-482`). `app.all` registra o mesmo handler para todos os métodos (`_ref/express/lib/application.js:494-503`).
+- `app.get/post/...` passam por `app.route(path)`, que delega a `router.route`, e depois por `route[method]` com `...handlers` (`_ref/express/lib/application.js:256-258`, `:471-482`). `app.all` registra o mesmo handler para todos os métodos (`_ref/express/lib/application.js:494-503`).
 - `router.use` cria `Layer(path, { sensitive, strict: false, end: false }, fn)` e empilha (`router@2.2.0/index.js:390-406`).
 - `router.route` cria `Layer(path, { sensitive, strict: router.strict, end: true }, handle)` e empilha; a `Route` interna recebe os verbos (`router@2.2.0/index.js:420-440`).
 - Cada verbo de uma `Route` cria outra `Layer('/', {}, fn)` com `method` marcado (`router@2.2.0/lib/route.js:216-240`).
@@ -138,7 +138,7 @@ Norte de ergonomia: Hono (`app.get('/users/:id', c => ...)`, `app.route('/api', 
 
 | Tema do Express | Decisão | Fundamento no router-auy | ADR? |
 |---|---|---|---|
-| `app.get(path, ...handlers)` + encadeamento | **Adotar a forma**, com `mount::<R>(handler)` no lugar do path string | Ergonomia Hono sem DSL de path | Não |
+| `app.get(path, ...handlers)` + encadeamento | **Adotar a forma**, com `mount(handler)` inferido de `Ctx<R>` no lugar do path string | Ergonomia Hono sem DSL de path | Não |
 | `app.use(prefix, subapp)` | **Rejeitar prefixo em runtime**; oferecer `merge` de routers e, no máximo, `nest<M: Mount>` com prefixo estático validado | Qualquer junção de prefixo é aritmética de path; `route.no_path_compiler` (`MODULE.md:37-39`) | Sim, se `nest` existir |
 | Middleware `(req,res,next)` | **Adotar o conceito** (camadas de política), rejeitando a continuação callback | Política de headers/cache/CSRF precisa de camadas, mas o retorno deve ser tipado | Talvez |
 | Error middleware por aridade | **Rejeitar** | Em Rust o erro é `Result`; aridade é invisível e frágil | Não (já fora do contrato) |
@@ -203,7 +203,7 @@ impl<S> Router<S> {
     where
         L: ResponsePolicyLayer<S>;
 
-    pub fn into_axum(self) -> axum::Router<S>;
+    pub fn into_app(self) -> App;
 }
 
 /// Prefixo estático declarado por um marcador; não é pattern de matching.
@@ -227,12 +227,13 @@ pub struct LinkError { /* code, message, hint com opções válidas */ }
 Forma de uso:
 
 ```rust
-let app = Router::new()
-    .mount::<GetUser, _>(get_user)
-    .mount::<ListUsers, _>(list_users)
-    .merge(admin::router())
-    .layer(CanonicalHeaders)
-    .into_axum();
+let app = Routes::new(())
+    .mount(get_user)
+    .mount(list_users)
+    .merge(admin::routes())
+    .finish()?;
+
+app.serve(listener).await?;
 ```
 
 `link` é o ponto que ainda não fecha: `TypedPath` prova o casamento, não a geração reversa. `LinkParams` precisa ser derivado da mesma declaração do `RouteSpec`; qualquer implementação por substituição de string seria um compilador de path disfarçado (§6).

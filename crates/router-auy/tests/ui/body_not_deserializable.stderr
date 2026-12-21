@@ -1,0 +1,31 @@
+error[E0277]: the trait bound `Raw: serde::Deserialize<'de>` is not satisfied
+  --> tests/ui/body_not_deserializable.rs:34:17
+   |
+34 |     type Body = Raw;
+   |                 ^^^ unsatisfied trait bound
+   |
+help: the trait `for<'de> Deserialize<'de>` is not implemented for `Raw`
+  --> tests/ui/body_not_deserializable.rs:21:1
+   |
+21 | struct Raw;
+   | ^^^^^^^^^^
+   = note: for local types consider adding `#[derive(serde::Deserialize)]` to your `Raw` type
+   = note: for types from other crates check whether the crate offers a `serde` feature flag
+   = help: the following other types implement trait `Deserialize<'de>`:
+             &'a Path
+             &'a [u8]
+             &'a serde_json::raw::RawValue
+             &'a str
+             ()
+             (T,)
+             (T0, T1)
+             (T0, T1, T2)
+           and $N others
+   = note: required for `<Spec as RouteSpec>::Body` to implement `DeserializeOwned`
+note: required by a bound in `router_auy::contract::RouteSpec::Body`
+  --> src/contract/spec.rs
+   |
+   | pub trait RouteSpec: sealed::Sealed + Sized {
+...
+   |     type Body: DeserializeOwned + Send + Sync + 'static;
+   |                ^^^^^^^^^^^^^^^^ required by this bound in `RouteSpec::Body`

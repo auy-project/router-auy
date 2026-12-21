@@ -162,7 +162,7 @@ contador de chamadas ao caso de uso em `304`.
 | Alavanca | Métrica | Abordagem | Risco / limite |
 |---|---|---|---|
 | `304`/`HEAD` antes do caso de uso | TTFB, LCP repetido | validador declarado; sem render/DB | validador errado serve conteúdo velho |
-| Asset imutável com hash no path | LCP repetido | manifesto de build, `immutable` | URL sem hash não pode receber `immutable` |
+| Asset imutável com versão canônica | LCP repetido | `Asset::versioned_url()` no build, `immutable` | sem `?v=` exato o asset é `404`, não revalida |
 | Compressão pré-computada (Brotli/`gz`) | FCP, LCP | variantes no build, ETag por encoding, `Vary: Accept-Encoding` | comprimir por request custa CPU |
 | Compressão de dicionário (RFC 9842) | LCP repetido | `Use-As-Dictionary` no asset versionado; cliente devolve `Available-Dictionary`; `Content-Encoding: dcb`/`dcz` | suporte varia; dicionário é same-origin |
 | `103 Early Hints` + `Link: rel=preload` | LCP | hyper expõe `on_informational`; axum ainda não tem suporte de primeira classe (issue 3237); só recursos públicos e estáticos, nunca URL de sessão | suporte varia por CDN; hint errado desperdiça banda |
@@ -173,7 +173,7 @@ contador de chamadas ao caso de uso em `304`.
 | `Server-Timing`, RUM, NEL | medição | amostrado, sem PII | não é CrUX |
 | Shutdown gracioso | confiabilidade | drain com orçamento | não melhora p50 |
 
-**Não fazer:** server push HTTP/2; `Vary` com header arbitrário (incluindo `User-Agent`); `Accept-CH` sem medição e sem `Vary` (fragmenta cache); regras de especulação inline sob CSP estrita sem hash/nonce; prerender de página autenticada; `immutable` em URL sem hash; comprimir imagem em runtime; comprimir duas vezes (origem e edge); cachear resposta com `Set-Cookie`; confiar em IP de request 0-RTT.
+**Não fazer:** server push HTTP/2; `Vary` com header arbitrário (incluindo `User-Agent`); `Accept-CH` sem medição e sem `Vary` (fragmenta cache); regras de especulação inline sob CSP estrita sem hash/nonce; prerender de página autenticada; `immutable` em URL sem `?v=` canônico; comprimir imagem em runtime; comprimir duas vezes (origem e edge); cachear resposta com `Set-Cookie`; confiar em IP de request 0-RTT.
 
 ## 4. Orçamento e prova
 

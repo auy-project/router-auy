@@ -1,0 +1,7 @@
+error: cache acima de 1 dia exige CachePlan::versioned(..., AssetVersion); a macro só aceita prazo curto
+ --> tests/ui/macro_rejects_long_cache.rs:5:1
+  |
+5 | #[route(GET, "/longo", "lab.long_cache", handler = longo, auth = public, cache = public(90_000, "v1"))]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: this error originates in the attribute macro `route` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -1,0 +1,19 @@
+error[E0451]: fields `visibility`, `max_age`, `s_maxage`, `immutable`, `cache_version`, `version` and `last_modified` of struct `CachePlan` are private
+  --> tests/ui/cache_plan_fields_are_private.rs:6:5
+   |
+ 5 | const CACHE: CachePlan = CachePlan {
+   |                          --------- in this type
+ 6 |     visibility: Visibility::Public,
+   |     ^^^^^^^^^^ private field
+ 7 |     max_age: None,
+   |     ^^^^^^^ private field
+ 8 |     s_maxage: None,
+   |     ^^^^^^^^ private field
+ 9 |     immutable: true,
+   |     ^^^^^^^^^ private field
+10 |     cache_version: None,
+   |     ^^^^^^^^^^^^^ private field
+11 |     version: "v1",
+   |     ^^^^^^^ private field
+12 |     last_modified: None,
+   |     ^^^^^^^^^^^^^ private field

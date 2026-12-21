@@ -1,10 +1,10 @@
 # router-auy — plano AIOA
 
-**Status: rascunho, não é contrato.** Nada abaixo é resultado medido: os comandos são propostos para execução quando o crate existir. Norma: `AIOA-thesis/AGENTS.md:15`, `AIOA-thesis/AGENTS.md:182-193`, `AIOA-thesis/SKILL.md:14`, `AIOA-thesis/SKILL.md:17-25`.
+**Status: rascunho, não é contrato.** O crate `router-auy` existe e `0.1.0` está preparado para publicação; o que segue é o plano histórico de adesão AIOA, não resultado medido neste crate. Norma: `MODULE.md` e `AIOA-thesis/` (fora do workspace).
 
 ## 1) Estado e critério de pronto para ser membro AIOA
 
-**Estado em 2026-12-17:** o crate `router-auy` existe (`src/`), com gate local em `tools/verify.sh`; o que segue descreve o plano de adesão e pode estar defasado em relação a `MODULE.md`, que é a verdade. `MODULE.md` declara `id: route`, `token: route-spec`, `owner: auy-router`, `public`, `data`, `commands`, `read_first` e `invariants` (`MODULE.md:1-43`); `README.md:3` classifica o projeto como proposta de fase de desenho. `read_first: [MODULE.md, route.contract, mount.rs, mount.test, headers.rs]` nomeia quatro arquivos inexistentes. Não há crate, `RouteSpec`, `trybuild`, registry, golden, sidecar, índice, ADR ou medição. Portanto **router-auy não é módulo AIOA hoje**.
+**Estado em 2026-12-19:** o crate `router-auy` existe (`src/`), com gate local em `tools/verify.sh` e versão `0.1.0` preparada para publicação; tag `v0.1.0` pendente e upload não realizado. O que segue é o plano histórico de adesão AIOA e pode estar defasado em relação a `MODULE.md`, que é a verdade. `MODULE.md` declara `id: route`, `token: route-spec`, `owner: auy-router`, `public`, `data`, `commands`, `read_first`, `invariants`, `adoption: critical` e oráculo/contraexemplo por invariante. `read_first` atual nomeia quatro arquivos existentes em `src/`. A adesão ao CLI AIOA (`auy gen`/`ctx`/`verify`) permanece `not_run` (dono `auy-router`).
 
 **O que precisa existir para virar membro:**
 
@@ -66,7 +66,7 @@ IDs são reservas; ADR entra no mesmo diff da implementação (`AIOA-thesis/SKIL
 
 ## 5) Rascunho inicial do contrato
 
-Sem implementação: forma proposta, não API publicada.
+Rascunho histórico: o contrato implementado, com oráculo e contraexemplo por invariante, está em `MODULE.md`; a versão preparada para publicação é `0.1.0`.
 
 ```rust
 // contrato público — sem I/O, sem regra de negócio, sem Response própria
@@ -107,12 +107,12 @@ Outros códigos reservados: `route.invalid_params` (`2`), `route.policy.mismatch
 
 ## 6) Prova
 
-Comandos a executar; **nenhum está verde hoje**.
+Comandos do plano AIOA (CLI ausente neste workspace); os gates locais disponíveis estão em `./tools/verify.sh`.
 
 | O que provar | Comando | Critério |
 |---|---|---|
 | Testes colocalizados e compile-fail | `cargo nextest run -E 'package(router-auy)'` e `cargo test -p router-auy --test trybuild` | Nomes comportamentais, segundos, base vermelha corrigida antes da nova regra (`AIOA-thesis/AGENTS.md:76-81`) |
-| Gate único de pronto | `cargo run -p auy -- verify module=route --strict` duas vezes seguidas | Verde nas duas, mesmo golden, relatório acumulado, ordem fixa de gates, < 60 s (`AIOA-thesis/AGENTS.md:36`, `AIOA-thesis/AGENTS.md:83`) |
+| Gate único de pronto (plano AIOA) | `cargo run -p auy -- verify module=route --strict` | `not_run`: CLI AIOA ausente; o gate local é `./tools/verify.sh`, e `--strict` não é selo de pronto |
 | Orçamento de contexto | `cargo run -p auy -- ctx module=route --brief | wc -c` e contagem de arquivos abertos | ≤ 12.288 bytes, ≤ 5 arquivos, termina em `repo verify module=route` (`AIOA-thesis/AGENTS.md:15`, `AIOA-thesis/AGENTS.md:175`) |
 | Golden e trybuild determinísticos | `repo gen --check`; comparar `golden_sha256` entre execuções; normalizar stderr | Byte-idêntico; sem caminho absoluto/URL escolhida pelo chamador; sidecar com 8 chaves (`AIOA-thesis/AGENTS.md:166-179`) |
 | Teste de remoção de gate | Desligar cada gate tocado isoladamente, inclusive qualquer gate novo de cache/compile-fail | Se nada muda em diff/erro/custo, remover gate (`AIOA-thesis/AGENTS.md:37`, `AIOA-thesis/AGENTS.md:86`, `AIOA-thesis/SKILL.md:225`) |
@@ -131,6 +131,6 @@ Comandos a executar; **nenhum está verde hoje**.
 
 ## 8) Próximo comando e definição de pronto
 
-**Próximo comando:** `cargo run -p auy -- ctx module=route --brief` (espera-se falhar: os quatro arquivos de `read_first` não existem). Corrigir a base antes de mudar comportamento (`AIOA-thesis/AGENTS.md:77`), escrever primeiro o teste vermelho `dispatch.unknown_operation_fails_loud`, decidir `ADR-router-001` e `ADR-router-008` no mesmo diff, e só depois implementar o mínimo.
+**Próximo comando:** `./tools/verify.sh --json` (catálogo local). O `ctx` do CLI AIOA está ausente; `commands.context` em `MODULE.md` nomeia essa lacuna. Corrigir a base antes de mudar comportamento e registrar ADRs no mesmo diff.
 
-**Definição de pronto:** agente sem memória responde as oito perguntas em até cinco arquivos; `cargo run -p auy -- verify module=route --strict` verde duas vezes seguidas com o mesmo golden; cada camada tocada respondeu quem fica de fora e isso alterou contrato e gerador; toda fronteira de porta/evento/tabela/comando consequente está em `invariants[]` ou ADR no diff; nenhuma ferramenta aberta no registro de funções; `secrets.absent` passa com CLI e golden; índice e golden gerados; medição publicada vem de execução real com proveniência (`AIOA-thesis/AGENTS.md:184-193`, `AIOA-thesis/SKILL.md:276-293`).
+**Definição de pronto (plano AIOA, histórica):** agente sem memória responde as oito perguntas em até cinco arquivos; gates locais verificados com `./tools/verify.sh`; cada camada tocada respondeu quem fica de fora; toda fronteira consequente está em `invariants[]` ou ADR no diff; `ctx`, golden e `verify --strict` do CLI AIOA permanecem `not_run` (dono `auy-router`); medição publicada vem de execução real com proveniência.

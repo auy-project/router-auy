@@ -1,0 +1,25 @@
+error[E0080]: evaluation panicked: cache acima de 1 dia exige CachePlan::versioned(..., AssetVersion)
+ --> tests/ui/cache_long_without_asset_version.rs:7:26
+  |
+7 | const CACHE: CachePlan = CachePlan::public(Duration::from_secs(90_000), "v1");
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `CACHE` failed inside this call
+  |
+note: inside `CachePlan::public`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/contract/cache.rs
+  |
+  | /         assert!(
+  | |             max_age.as_secs() <= LONG_CACHE_THRESHOLD_SECS,
+  | |             "cache acima de 1 dia exige CachePlan::versioned(..., AssetVersion)"
+  | |         );
+  | |_________- in this macro invocation
+
+note: erroneous constant encountered
+  --> tests/ui/cache_long_without_asset_version.rs:10:13
+   |
+10 |     let _ = CACHE;
+   |             ^^^^^

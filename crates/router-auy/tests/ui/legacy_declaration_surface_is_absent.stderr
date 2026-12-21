@@ -1,0 +1,5 @@
+error[E0433]: cannot find `get_route` in `router_auy`
+ --> tests/ui/legacy_declaration_surface_is_absent.rs:4:17
+  |
+4 |     router_auy::get_route!(
+  |                 ^^^^^^^^^ could not find `get_route` in `router_auy`

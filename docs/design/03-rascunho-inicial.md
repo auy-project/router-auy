@@ -1,6 +1,6 @@
 # router-auy — síntese das referências e rascunho inicial
 
-> **Status: rascunho de desenho, não é contrato.** Ainda não há crate, teste ou medição.
+> **Status: rascunho de desenho, não é contrato.** O crate existe e `0.1.0` está preparado para publicação; o que segue é o rascunho histórico.
 > Norma: `MODULE.md` e a tese em `../AIOA-thesis/`; em divergência, eles vencem.
 > Este documento responde a três perguntas: o que cada roteador de referência decide,
 > o que atravessa para o `router-auy` e qual é a menor superfície coerente para começar.
@@ -29,7 +29,7 @@ trait) e quanto vive em convenção de runtime (Express na ordem).
 
 Os invariantes de `MODULE.md` não são sugestões desta síntese. Em especial:
 
-- `route.no_path_compiler` — `axum`, `matchit` e `TypedPath` são a única verdade. Isso decide a
+- `route.no_runtime_path_compiler` — `axum`, `matchit` e `PathParams::to_uri()` são a única verdade em runtime; `:id` vira `{id}` em macro, sem segundo roteador. Isso decide a
   pergunta "Hono ou axum?": **o matcher e o dispatch são herdados do axum/matchit**; do Hono vem
   apenas a forma da superfície.
 - `route.typed.params` — nenhum handler público recebe `Path<String>`/`HashMap`.
@@ -83,8 +83,7 @@ Legenda ADR: **sim** = muda contrato público, modelo de dispatch ou abre costur
 
 ## 4. Rascunho inicial do contrato
 
-Sem implementação: forma proposta, não API publicada. Sem macro própria; o único derive no caminho
-continua sendo o `TypedPath` do `axum-extra`.
+Rascunho histórico: o contrato implementado e o estado de publicação estão em `MODULE.md`. O roteador passou a ter macros próprias (`route!`, `get_route!`) sobre `axum`; o esboço abaixo não descreve a API atual.
 
 ```rust
 // contrato: sem I/O, sem regra de negócio, sem Response própria

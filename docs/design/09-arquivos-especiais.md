@@ -85,7 +85,7 @@ tipo.
 | `/humans.txt` | `text/plain; charset=utf-8` | Declarativo do app | Revalidação curta |
 | `/manifest.webmanifest` | `application/manifest+json` | Gerado do `Pwa` do `html-auy` | Revalidação curta |
 | `/opensearch.xml` | `application/opensearchdescription+xml` | Gerado do registro de busca | Revalidação curta |
-| `/favicon.ico`, ícones | `image/x-icon`, `image/png` | Asset de build | `immutable` se o path tiver hash |
+| `/favicon.ico`, ícones | `image/x-icon`, `image/png` | Asset de build | `immutable` só com `?v=` canônico gerado por `Asset::versioned_url()` |
 
 `favicon` em `image/svg+xml` não é servido pela origem sem CSP sandbox: um SVG aberto
 diretamente como documento executa script no contexto da origem. Ícone SVG só como `<img>` em
@@ -93,8 +93,9 @@ documento confiável, ou com a mesma política de `serve_untrusted`.
 
 Observações:
 
-- **Nada em path fixo é `immutable`.** `asset.cache.immutable` vale para assets com hash no path.
+- **Nada em path fixo é `immutable`.** `asset.cache.immutable` vale para assets cuja URL traz o `?v=` canônico gerado pelo router; hash só no path não basta.
   `robots.txt` e `sitemap.xml` mudam entre deploys: `ETag` forte do conteúdo e revalidação.
+
 - `sitemap.xml` exige metadado por operação: `indexable`, URL canônica e origem de `lastmod`. Sem
   isso, o sitemap seria uma segunda lista de rotas mantida à mão.
 - `security.txt` tem `Expires`. O build recusa um arquivo vencido ou perto do vencimento; isso é

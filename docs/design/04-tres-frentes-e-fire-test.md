@@ -2,11 +2,10 @@
 
 > **Status: rascunho de desenho, não é contrato.** Norma: `MODULE.md` e `../AIOA-thesis/`.
 > Continua [`03-rascunho-inicial.md`](03-rascunho-inicial.md); não o substitui.
-> Fontes do framework: [`../FRAMEWORK/docs/design/03-cdn-e-edge.md`](../../FRAMEWORK/docs/design/03-cdn-e-edge.md),
-> [`05-desempenho-e-resiliencia.md`](../../FRAMEWORK/docs/design/05-desempenho-e-resiliencia.md),
-> [`06-webmcp-e-mcp.md`](../../FRAMEWORK/docs/design/06-webmcp-e-mcp.md),
-> [`07-integracao-ia-profunda.md`](../../FRAMEWORK/docs/design/07-integracao-ia-profunda.md).
-> Prova de consumo: [`../fire-test/`](../../fire-test/README.md).
+> Fontes do framework (fora do pacote, não verificadas aqui): `FRAMEWORK/docs/design/03-cdn-e-edge.md`,
+> `05-desempenho-e-resiliencia.md`, `06-webmcp-e-mcp.md`,
+> `07-integracao-ia-profunda.md`.
+> Prova de consumo (fora do pacote): `fire-test/README.md`.
 
 ## 0. Veredito
 
@@ -176,7 +175,7 @@ O `fire-test` já demonstra a metade do problema: 120 arquivos com `sha256`/`sha
 
 | Classe | `Cache-Control` | ETag | Observação |
 |---|---|---|---|
-| asset com hash no path | `public, max-age=31536000, immutable` | hash do manifesto | pré-comprimido tem ETag próprio |
+| asset com `?v=` canônico | `public, max-age=31536000, immutable` | hash do manifesto | pré-comprimido tem ETag próprio; sem versão exata é `404` |
 | documento HTML público | `public, no-cache` (ou `s-maxage` declarado) | bytes canônicos | `Vary` fechado |
 | documento com sessão | `private, no-cache` | bytes canônicos | nunca compartilhado |
 | manifesto / `sw.js` | `no-cache` | hash do build | URL sem hash |

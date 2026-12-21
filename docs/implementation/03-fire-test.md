@@ -4,10 +4,12 @@ O `fire-test` é a prova de consumo: um servidor mínimo escrito à mão que já
 HTTP que o router deve possuir. A integração vale quando o mesmo comportamento observável passa a vir
 do `router-auy`, com os achados de `04` §2.6 fechados e sem regressão.
 
+> Gates de golden/CLI e benchmark: `not_run` (dono `auy-router`); próximo comando `./tools/verify.sh --strict`.
+
 ## Estado atual
 
-- O servidor do `fire-test` roda sobre `Routes::new(state)` e `App::serve`; `into_axum` fica como
-  escape explícito, não como caminho do servidor. `App::serve` fornece
+- O servidor do `fire-test` roda sobre `Routes::new(state)` e `App::serve`; `App` também é
+  `Service<Request>` para testes em processo. `App::serve` fornece
   `ConnectInfo<SocketAddr>`; o `fire-test` ainda não declara proxies confiáveis.
 - Busca, formulário e echo usam `Ctx<R>`; `route!` cobre método, efeito, corpo e saída; `params!`
   gera os paths estáticos.
@@ -50,7 +52,7 @@ fonte declarada para manifesto — com justificativa e teste de invalidação.
 
 ## 3. Sequência
 
-1. **Baseline.** Ler `../../fire-test/README.md`, rodar a suíte atual e capturar respostas do corpus.
+1. **Baseline.** Ler `../../../fire-test/README.md`, rodar a suíte atual e capturar respostas do corpus.
    Nenhum código muda.
 2. **Adaptador mínimo.** Binário alternativo com as mesmas rotas montadas via `Routes`, ainda
    servindo assets pelo caminho antigo. Paridade de status e corpo nas rotas dinâmicas.

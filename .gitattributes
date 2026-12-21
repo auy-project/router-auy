@@ -1,0 +1,25 @@
+# .gitattributes — regras para o que o repositório de fato contém.
+#
+# newline Unix é contrato: rustfmt usa `newline_style = "Unix"`, e scripts/Makefile
+# quebram com CRLF. Texto vira LF no índice e no checkout; binário fica intacto.
+
+* text=auto eol=lf
+
+# Scripts e build: LF explícito.
+*.sh     text eol=lf
+
+# Código, contrato e dados determinísticos: LF fixo.
+*.rs     text eol=lf
+*.md     text eol=lf
+*.toml   text eol=lf
+*.stderr text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.txt    text eol=lf
+Cargo.lock text eol=lf
+
+# Linguist: o projeto é Rust; doc, referência externa e lock não disputam percentual.
+*.md        linguist-documentation
+docs/**     linguist-documentation
+_ref/**     linguist-vendored
+Cargo.lock  linguist-generated
