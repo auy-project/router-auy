@@ -1,17 +1,10 @@
 # router-auy — guia de uso
 
-`router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, o `Ctx<R>` atende a requisição e o registry é fechado antes do efeito. A versão `0.2.0` ainda não foi publicada e quebra total com `0.1.0`.
+`router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a
+requisição e o registry é fechado antes do efeito. `0.2.0` quebra com `0.1.0` e ainda não foi
+publicada.
 
-## Quando usar
-
-- Para expor operações nomeadas (`module.operation`) como rotas HTTP com política declarada.
-- Para manter autoridade, CSRF, cache, orçamento e headers fora do código do handler.
-- Para validar corpo e query uma vez, antes de qualquer efeito.
-- Para servir assets, arquivos especiais e redirects a partir de um manifesto fechado.
-
-Não use para criar um roteador próprio, substituir `axum`/`tower`, aceitar URL livre, autorizar por ordem de registro ou renderizar HTML.
-
-## Instalação
+## Instalar
 
 ```toml
 [dependencies]
@@ -20,16 +13,22 @@ axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
-Features padrão: `axum-adapter` e `serve`. Com `--no-default-features`, o contrato puro compila sem adaptador, macros, `Ctx` ou `serve`.
-O consumidor declara apenas `router-auy`: `router-auy-macros` é o companion interno com o parser/codegen, reexportado pela superfície.
-Para `multipart/form-data`, habilite explicitamente a feature: `router-auy = { version = "0.2.0", features = ["multipart"] }`.
+| Feature | Default | O que liga |
+|---|---|---|
+| `axum-adapter` | sim | macros, `Ctx`, `Routes`/`App` e o adaptador `axum` |
+| `serve` | sim | `App::serve` (`axum/tokio`, `tokio/net`) |
+| `multipart` | não | decodificador `multipart/form-data` |
 
-## Caminho correto
+`--no-default-features` mantém só o contrato puro, sem adaptador, macros, `Ctx` ou `serve`. O
+consumidor declara apenas `router-auy`; `router-auy-macros` é o companion interno com parser e
+codegen, reexportado pela superfície.
+
+## Primeira operação
 
 ```rust
 use router_auy::prelude::*;
 
-#[route(GET, "/busca", "site.search", handler = search, auth = public)]
+#[route(GET, "/busca", "site.search", auth = public)]
 #[derive(Deserialize)]
 struct Search;
 
@@ -50,75 +49,306 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Exemplo executável: [`crates/router-auy/examples/minimal.rs`](crates/router-auy/examples/minimal.rs).
+`#[app]` acrescenta `.finish()` ao corpo: o registry sobe fechado e validado. `scope!` devolve
+`Routes<S>` e prova em compile time que não há método+path nem operação duplicados.
 
-## Regras que valem no uso
+## Declarar a rota
 
-- `#[route]` exige `METHOD` e traduz `:id` para `{id}` no `matchit`. Path é sintaxe fechada: literais e capturas `:name`/`{name}`; `?`, regex, catch-all, `?`/`#`, captura duplicada e mais de 26 capturas não compilam.
-- `auth` default é autenticado; `effect` é derivado do método. `auth = public` e `effect = consequential` são explícitos e não desligam CSRF nem headers canônicos.
-- `scope! { state, with: [...], routes: [...] }` aplica configuração (`with_canonical_origin`, CSRF, limites, authorizer, middleware) antes de qualquer `mount`. Configurar depois é `UnsafeManifest`.
-- `scope!` prova duplicidade de método+path e de operação em compile time; `finish()` valida o registry e devolve `Result<App, RouteError>`.
-- `#[middleware]` roda depois de origem/IP/CSRF e da decisão `304`, sob `TIMEOUT` e `max_concurrent`. Global: `#[app(middleware = [...])]`; por rota: `#[route(..., middleware = [...])]`. `auth::check` resolve para `auth::__router_auy_middleware_check`.
-- `#[route(..., body = T, query = Q, output = T)]` decodifica entrada antes do handler e projeta a saída com `Project`. `RouteSpec::Query` é obrigatório até associated type defaults serem estáveis; impls manuais usam `type Query = ();`.
-- Leitura tipada: `ctx.params()`, `ctx.queries("tags")`, `ctx.headers()`, `ctx.extension::<T>()`, `ctx.extension::<State<S>>()`, `ctx.decoded_query()` e `ctx.decoded_body()`.
-- Corpo acima do limite retorna `413`; mídia não suportada retorna `415`; sintaxe inválida retorna `InvalidRequest`. Envelope HTTP não expõe `reproduce`, hints de boot nem path cru.
-- `Ctx::body_stream()` devolve os frames do corpo sem bufferizar a representação; consome o `Ctx` e herda o limite de bytes de `RouteSpec::BUDGET` (default 1 MB). Esse mesmo limite vale para `ctx.bytes()`, para a decodificação padrão e para multipart — não os 2 MB do axum.
-- `#[route(..., body = T, body_decoder = path)]` substitui o decoder padrão JSON/urlencoded por uma função sua; o decoder recebe cabeça, stream e o limite de `BUDGET`, aplicado pelo adaptador antes da extração. Não usar `mount_raw` para isso.
-- ETag considera `Vary` e os valores atuais desses headers; `HANDLER_CACHE` emite os headers de representação pelo handler.
-- `HEAD` executa o handler e descarta o corpo por default; `OPTIONS`/`Allow` e links internos derivam do registry.
-- `App` é um `Service<Request>`; `App::serve` é conveniência sobre ele. `mount`/`mount_raw` são costuras internas da macro.
-- `client_ip` lê `Forwarded` antes de `X-Forwarded-For`, da direita para a esquerda, só atrás de proxy confiável. `X-Forwarded-Host`/`Proto` nunca entram; origem é `with_canonical_origin`.
-- Assets e `untrusted_file` emitem `Repr-Digest: sha-256=:<base64>:` da representação completa; em `206` o digest não é do range.
-- Cache imutável ou acima de 1 dia exige `AssetVersion` gerado pelo router; `CachePlan::public` acima de 86400 s não compila e URL de asset sem `?v=` exato recebe `404`. Detalhes em "Cache de assets versionados".
-- CORS é declarado: `cors_credentials = bool` e `cors_expose = ["header", ...]`; preflight não devolve `Access-Control-Allow-Origin` para método não registrado.
+```rust
+#[route(GET, "/entry/:id/comment/:commentId", "comment.show", auth = public)]
+#[derive(Deserialize)]
+struct Comment { id: u64, comment_id: u64 }
+```
+
+- `METHOD` é obrigatório; `OP` é `module.operation`; o handler é inferido do último segmento de
+  `OP` ou declarado com `handler = path`.
+- O path aceita literais e capturas `:name` ou `{name}`. `:commentId` vira `comment_id` no campo.
+- A struct de parâmetros implementa `Deserialize` e declara um campo por captura; struct unitária
+  só vale sem captura. `Path<String>` ainda compila por limite do `axum`, mas não é o contrato.
+- Sintaxe fechada: `?`, `#`, regex, catch-all `*`, captura duplicada e mais de 26 capturas não
+  compilam.
+- Toda operação registrada é chamável; operação desconhecida responde `unmatched.operation` com as
+  opções válidas, nunca uma ação padrão.
+
+## Opções de `#[route]`
+
+| Opção | Default | Uso |
+|---|---|---|
+| `handler = path` | último segmento de `OP` | handler explícito |
+| `middleware = [path, ...]` | vazio | middleware só desta rota |
+| `auth = public\|authenticated` | `authenticated` | requisito de sessão |
+| `effect = read_only\|mutating\|consequential` | pelo método | `GET`/`HEAD`/`OPTIONS` são leitura |
+| `body = T` | nenhum | corpo tipado, decodificado antes do handler |
+| `query = Q` | nenhum | query tipada, decodificada antes do handler |
+| `output = T` | `Response` | saída projetada por `Project` |
+| `body_decoder = path` | JSON/urlencoded | decodificador próprio (ex.: `multipart::decode::<T>`) |
+| `budget = (bytes, events, concurrent)` | `(1 MiB, 1024, 64)` | orçamento do corpo e do stream |
+| `timeout = seconds` | sem timeout | prazo do middleware, decodificação e handler |
+| `cache = private\|no_store\|public(seconds, "version")` | ver abaixo | plano de cache |
+| `last_modified = seconds` | nenhum | `Last-Modified` do plano |
+| `handler_cache = bool` | `false` | handler dono de `ETag`/`Cache-Control`/`Content-Type`/`Content-Length` |
+| `head_static = bool` | `false` | `HEAD` sem executar o handler (só assets) |
+| `content_type = "type"` | `application/json` | tipo da representação usado pela política |
+| `vary = ["header", ...]` | vazio | headers que variam a resposta |
+| `cookie = session("name")` | nenhum | cookie de sessão emitido |
+| `form_method = ignore\|put\|put_patch\|put_patch_delete` | `ignore` | aceita `_method` de formulário |
+| `csp = strict\|same_origin\|inline\|CAMINHO` | `strict` | política de CSP; `CAMINHO` é uma constante `Csp` |
+| `preload = ["path", ...]` | vazio | `Link: rel=preload` de asset servido pelo app |
+| `indexable = bool` | `false` | entra no `sitemap.xml` (só `GET`, sem captura) |
+| `origins = ["https://...", ...]` | same-origin | allowlist de origem/CORS |
+| `cors_credentials = bool` | `false` | `Access-Control-Allow-Credentials` |
+| `cors_expose = ["header", ...]` | vazio | `Access-Control-Expose-Headers` |
+
+Cache default: `GET`/`HEAD` público e de leitura recebe `public(60, "v1")`; as demais rotas,
+`CachePlan::PRIVATE`. A macro só emite prazo até 86400 s.
+
+`csp = same_origin` emite `Csp::STATIC` (`script-src 'self' 'nonce-...'`, sem `strict-dynamic`,
+`style-src 'self' 'unsafe-inline'`). `csp = inline` emite `Csp::INLINE` (`'unsafe-inline'` sem
+nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem de `OriginPolicy`.
+
+## O que `finish()` recusa
+
+| Regra | Motivo |
+|---|---|
+| registry vazio | nenhuma operação para servir |
+| operação ou método+path duplicado | conflito no registry |
+| rota autenticada sem `Authorizer` | ninguém decide |
+| rota autenticada sem `WWW-Authenticate` | RFC 9110 exige o desafio |
+| efeito consequente sem `ConfirmationLedger` | efeito sem confirmação |
+| origem canônica ausente para rota same-origin fora de `GET`/`HEAD` | origem não verificável |
+| rota com sessão/mutação autenticada sem CSRF (salvo isenção declarada) | requisição cruzada |
+| `TRACE`/`CONNECT` | métodos proibidos |
+| cache público sem prazo nem `Last-Modified`, imutável sem `max-age` | resposta sem validade |
+| cache imutável ou acima de 1 dia sem `AssetVersion` | invalidação impossível |
+| `head_static` sem `handler_cache` nem validador | `HEAD` sem identidade |
+| `indexable` em método que não é `GET` | sitemap não enumera |
+| `preload` de path que não é asset público | link para recurso não servido |
+| origem canônica ausente para rota same-origin não segura | origem não verificável |
+| origem canônica, desafio ou configuração de CSRF inválidos | manifesto inseguro |
+| arquivo especial duplicado ou colidindo com rota | path ambíguo |
+
+## Ler a requisição com `Ctx<R>`
+
+`Ctx<R>` é o único argumento do handler.
+
+| Chamada | Devolve | Observação |
+|---|---|---|
+| `ctx.params()` | `&R::Params` | path já extraído |
+| `ctx.headers()` | `&HeaderMap` | headers do request |
+| `ctx.method()` / `ctx.uri()` | `&Method` / `&Uri` | método e URI |
+| `ctx.cookie("name")` | `Option<&str>` | valor cru |
+| `ctx.extension::<T>()` | `Option<&T>` | extensões da requisição |
+| `ctx.extension::<State<S>>()` | `Option<&State<S>>` | estado do app |
+| `ctx.decoded_query()` | `Option<&R::Query>` | só com `query = Q` declarado |
+| `ctx.decoded_body()` | `Option<&R::Body>` | só com `body = T` declarado |
+| `ctx.query::<T>().await` | `Result<T, RouteError>` | quando não há query declarada |
+| `ctx.queries::<T>("tag")` | `Result<Vec<T>, RouteError>` | valores repetidos; ausência é vetor vazio |
+| `ctx.json::<T>().await` / `ctx.form::<T>().await` | `Result<T, RouteError>` | consome o `Ctx` |
+| `ctx.bytes().await` | `Result<Bytes, RouteError>` | consome o `Ctx`, sob o orçamento |
+| `ctx.body_stream()` | `BodyDataStream` | consome o `Ctx`; frames sem bufferizar |
+| `ctx.nonce().await` | `Result<Arc<str>, RouteError>` | mesmo nonce do header CSP |
+| `ctx.client_ip().await` | `Result<Option<IpAddr>, RouteError>` | cadeia confiável |
+
+Com `body`/`query` declarados, use `decoded_body`/`decoded_query`: o adaptador já leu e validou
+uma vez.
+
+## Estado do app
+
+O estado vem de `scope! { state: S, ... }` ou `Routes::new(state)` e entra nas extensões:
+
+```rust
+async fn home(ctx: Ctx<Home>) -> RouteResult {
+    let site = ctx.extension::<State<Site>>().expect("estado montado");
+    // ...
+}
+```
+
+Não existe extractor paralelo nem singleton global.
+
+## Configurar antes do mount
+
+`with:` é uma lista de chamadas do builder, aplicadas na ordem antes de qualquer rota:
+
+```rust
+scope! {
+    state: Site,
+    with: [
+        with_canonical_origin("https://example.com"),
+        with_authorizer(Arc::new(Auth)),
+        with_auth_challenge("Bearer realm=\"api\""),
+        with_csrf(CsrfConfig::new(secret, "__Host-session")),
+        with_nonce_source(Arc::new(Nonce)),
+    ],
+    routes: [Search, Create],
+}
+```
+
+| Chamada | Declara |
+|---|---|
+| `Routes::new(state)` | estado do app |
+| `with_authorizer(Arc<dyn Authorizer>)` | porta de autorização |
+| `with_auth_challenge(&'static str)` | `WWW-Authenticate` das respostas `401` |
+| `with_csrf(CsrfConfig)` | política de CSRF |
+| `with_canonical_origin(&'static str)` | origem pública do app |
+| `with_canonical_redirects()` | `308` quando `Host` diverge da origem |
+| `with_nonce_source(Arc<dyn NonceSource>)` | nonce de CSP por resposta |
+| `with_confirmation(Arc<dyn ConfirmationLedger>)` | ledger de efeitos consequentes |
+| `with_confirmation_header(&'static str)` | header do id (default `x-confirmation-id`) |
+| `with_trusted_proxies(TrustedProxies)` | proxies da cadeia de IP |
+| `with_ip_policy(IpPolicySet)` | allow/deny de IP |
+| `with_rate_limit(RateLimitPolicy, Arc<dyn RateLimiter>)` | limite e porta |
+| `with_security_headers(SecurityHeaders)` | baseline (`MODERN` por default) |
+| `with_response_headers([("nome", "valor")])` | defaults validados no boot |
+| `assets(prefix, source)` | manifesto de assets |
+| `special(SpecialFile)` | arquivo especial |
+| `service_worker(Asset)` | `/sw.js` |
+| `finish()` | fecha o registry em `Result<App, RouteError>` |
+
+Configuração depois de qualquer mount (inclusive `assets`, `special` ou `service_worker`) é
+`UnsafeManifest` no `finish()`. `with_middleware`, `with_route_middleware`, `mount` e `mount_raw`
+são costuras `doc(hidden)` da macro e de testes, não superfície de uso.
+
+## Autoridade, origem e limites
+
+- `Authorizer::authorize(&AuthContext)` decide por requisição e devolve `Result<(), RouteError>`.
+  `AuthContext` traz operação, método, path, headers e IP derivado. `Grant` é a prova selada; só o
+  adaptador emite.
+- `Authorization: Bearer` é sintaxe, não autoridade: só a decisão do authorizer muda a exigência de
+  CSRF.
+- `CsrfConfig::new(segredo, "__Host-session")` usa cookie `__Host-csrf` e header `x-csrf-token`;
+  `with_names(cookie, header)` alinha com o formulário SSR. Isenção de rota é exceção nomeada, com
+  motivo e allowlist de origem, nunca com cookie de sessão.
+- Origem: `Origin` presente e não UTF-8 é negado; header ausente mantém o default. `OriginPolicy`
+  é a allowlist; `with_exposed` controla `frame-ancestors`.
+- IP: `TrustedProxies::parse(&["10.0.0.0/8"])` e `IpPolicySet::parse(IpPolicy::allow(...))`.
+  `client_ip` lê `Forwarded` da direita para a esquerda antes de `X-Forwarded-For`, só atrás de hop
+  confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
+- Rate limit: `RateLimitPolicy::new(burst, per_second).with_retry_after(Duration)`; `429` só traz
+  `Retry-After` quando a política o declara.
+- Confirmação: `EffectDecision::Confirmed` libera; `Pending { id, diff }` responde `409` com id e
+  diff; `Denied` responde `403`.
+- Requisição `0-RTT` não segura, ou com política de IP, responde `425 Too Early`.
+
+## Middleware
+
+```rust
+use axum::extract::Request;
+use router_auy::prelude::*;
+
+#[middleware]
+async fn check(request: &mut Request) -> Result<(), RouteError> {
+    // ...
+    Ok(())
+}
+
+#[app(middleware = [check])]
+fn app() -> Result<App, RouteError> {
+    scope! { state: (), routes: [Search] }
+}
+```
+
+`#[middleware]` gera o wrapper `__router_auy_middleware_<nome>`. Em `middleware = [auth::check]`, o
+path qualificado resolve para `auth::__router_auy_middleware_check`. `#[app(middleware = [...])]`
+é global; `#[route(..., middleware = [...])]` é da rota. A ordem é: origem/IP/rate limit/CSRF →
+`_method` → autoridade/confirmação → `304` → concorrência → middleware → decodificação → nonce →
+handler; `timeout` envolve do middleware ao handler.
+
+## Assets, arquivos especiais e service worker
+
+```rust
+use std::collections::BTreeMap;
+use router_auy::asset::Asset;
+
+let mut files = BTreeMap::new();
+files.insert("site.css", Asset::new(include_bytes!("site.css"), "text/css", None)?);
+let href = files["site.css"].versioned_url("/assets/site.css"); // ?v=<12 hex>
+
+#[app]
+fn app() -> Result<App, RouteError> {
+    scope! { state: (), routes: [Index] }.assets("/assets", files)
+}
+```
+
+`Asset::new` calcula o SHA-256 uma vez e deriva `ETag`, `Repr-Digest`, `AssetVersion` e
+`Content-Length`. `AssetSource` é implementado por `BTreeMap<&'static str, Asset>`; a chave é o path
+decodificado sob o prefixo. `Routes::assets` serve `GET`/`HEAD`, `Range` de uma faixa e cache
+imutável **só** quando `?v=` é exatamente `Asset::version()`; URL ausente ou divergente é `404`, sem
+fallback revalidável.
+
+| Plano | Uso |
+|---|---|
+| `CachePlan::PRIVATE` | resposta privada sem prazo |
+| `CachePlan::NO_STORE` | não armazenar |
+| `CachePlan::public(60s, "v1")` | público até 86400 s |
+| `CachePlan::versioned(1 ano, version)` | longo com revalidação |
+| `CachePlan::asset(version)` | `public, max-age=31536000, immutable` |
+| `plan.with_last_modified(secs)` | acrescenta `Last-Modified` |
+
+`AssetVersion::from_bytes(&bytes)` deriva a versão dos bytes; o consumidor nunca escreve o hash.
+
+```rust
+scope! { state: (), routes: [Index, Manifest] }
+    .special(SpecialFile::robots())
+    .special(SpecialFile::sitemap())               // exige origem canônica
+    .special(SpecialFile::declared(SpecialPath::SecurityTxt, include_bytes!("security.txt")))
+    .service_worker(Asset::new(include_bytes!("sw.js"), "text/javascript", None)?)
+```
+
+`SpecialPath` é allowlist fechada (`robots.txt`, `sitemap.xml`, `/.well-known/*`, `llms.txt`,
+`manifest.webmanifest`, …) com `Content-Type` fixado pelo path. `/sw.js` é path fixo, revalidado,
+nunca imutável. `SpecialFile::{robots, sitemap, agents_json, mcp_json}` projetam o registry.
+
+Documentos selados em operação com `handler_cache`:
+
+```rust
+async fn home(ctx: Ctx<HomeParams>) -> RouteResult {
+    let site = ctx.extension::<State<Site>>().expect("estado");
+    Ok(site.index.document_response(ctx.method(), ctx.headers()))
+}
+```
+
+`Asset::document_response` deriva `200`/`304`/`412` de `If-Match`, `If-None-Match`,
+`If-Modified-Since` e `If-Unmodified-Since`, devolve corpo vazio em `HEAD` e emite `ETag`,
+`Repr-Digest`, `Content-Type`, `Content-Length` e `Cache-Control: public, no-cache`.
+
+## Links e redirects tipados
+
+```rust
+use router_auy::link::link;
+use router_auy::redirect::{Redirect, canonical};
+
+let uri = link::<Search>(&params)?;                       // caminho interno
+let redirect = Redirect::see_other::<Create>(&params)?;   // 303, 307 ou 308
+let absolute = canonical::<Search>("https://example.com", &params)?;
+```
+
+O destino nasce do `RouteSpec` e do `PathParams`. URL absoluta, `javascript:`, `data:` e travessia
+são recusadas; não existe construtor de URL livre.
+
+## Conteúdo de usuário
+
+```rust
+use router_auy::untrusted::{DetectedType, untrusted_file};
+
+let detected = DetectedType::from_bytes(&bytes)
+    .ok_or(RouteError::UnsupportedMediaType)?;
+Ok(untrusted_file(bytes, detected, client_name))
+```
+
+O tipo é detectado nos bytes, não no nome nem no `Content-Type` do cliente. A allowlist cobre
+imagem, áudio, vídeo, PDF e zip; HTML, SVG e JavaScript não têm variante. A resposta sempre traz
+`nosniff`, CSP `default-src 'none'; sandbox`, `Content-Disposition` explícita e `private, no-store`;
+só mídia renderizável sem script é `inline`. O nome do cliente é sanitizado.
 
 ## Corpo em stream e multipart
 
-Para uploads, habilite a feature `multipart` e implemente `FromMultipart` no tipo do corpo. O
-stream chega campo a campo; arquivos podem ir direto para o storage, sem passar pelo buffer do
-router:
-
-Para arquivos grandes, declare `budget` e use `field.chunk()`: o teto é o da rota, não o default de 2 MB do axum. Cada `Field` é um stream; grave cada chunk no storage em vez de chamar `field.bytes()` ou `field.text()`.
+`Ctx::body_stream()` entrega os frames do corpo sem carregar a representação inteira. Para
+`multipart/form-data`, habilite a feature, implemente `FromMultipart` e declare
+`body_decoder = router_auy::multipart::decode::<T>`:
 
 ```rust
-use router_auy::multipart::{decode, FromMultipart, MultipartStream};
+use router_auy::multipart::{decode, field_error, FromMultipart, MultipartStream};
 use router_auy::prelude::*;
-
-#[derive(Debug, serde::Deserialize)]
-struct Upload { title: String }
-
-impl FromMultipart for Upload {
-    fn from_multipart(mut stream: MultipartStream)
-        -> router_auy::contract::BodyFuture<Self>
-    {
-        Box::pin(async move {
-            let mut title = String::new();
-            while let Some(field) = stream.next_field().await.map_err(|_| RouteError::InvalidRequest {
-                reason: "multipart inválido",
-            })? {
-                if field.name() == Some("title") {
-                    title = field.text().await.map_err(|_| RouteError::InvalidRequest {
-                        reason: "multipart inválido",
-                    })?;
-                }
-            }
-            Ok(Self { title })
-        })
-    }
-}
-
-#[route(POST, "/upload", "cms.media.create", body = Upload,
-        body_decoder = decode::<Upload>, effect = mutating)]
-struct UploadParams;
-```
-
-`Ctx::body_stream()` é a saída pública para consumir o corpo cru em frames; o limite de bytes
-vem do orçamento da rota. `TextFields` cobre formulários só com campos de texto.
-
-O exemplo acima lê só campos de texto. Para um arquivo grande, o padrão é `field.chunk()`:
-
-```rust
-use router_auy::multipart::field_error;
 
 #[derive(serde::Deserialize)]
 struct FileSize { bytes: usize }
@@ -129,7 +359,7 @@ impl FromMultipart for FileSize {
             let mut bytes = 0usize;
             while let Some(mut field) = stream.next_field().await.map_err(field_error)? {
                 while let Some(chunk) = field.chunk().await.map_err(field_error)? {
-                    bytes += chunk.len();
+                    bytes += chunk.len(); // grave no storage em vez de bufferizar
                 }
             }
             Ok(Self { bytes })
@@ -143,149 +373,52 @@ impl FromMultipart for FileSize {
 struct FileParams;
 ```
 
-O limite é `RouteSpec::BUDGET.body_bytes`: o adaptador aplica `DefaultBodyLimit::max(limit)` antes da extração, então o teto não é os 2 MB do axum. Acima do limite a resposta é `413`; `router_auy::multipart::field_error` reconhece `LengthLimitError` mesmo depois de camadas de `Limited`. `TextFields` continua sendo só para formulários de texto, pois lê cada campo inteiro.
+O adaptador aplica `DefaultBodyLimit::max(BUDGET.body_bytes)` antes da extração: o teto é o da
+rota, não os 2 MB do `axum`. Acima dele a resposta é `413`; `field_error` reconhece
+`LengthLimitError` mesmo após camadas de `Limited`. `TextFields` serve formulários só de texto.
 
-## Cache de assets versionados
+## Projeção para agentes
 
-O hash não é do consumidor. O `router-auy` calcula o SHA-256 uma vez em `Asset::new` e expõe `AssetVersion`; ao montar o HTML, gere a URL com `Asset::versioned_url()`:
-
-```rust
-use router_auy::asset::Asset;
-
-let css = Asset::new(include_bytes!("site.css"), "text/css", None).expect("asset válido");
-let href = css.versioned_url("/V2/assets/site.css");
-// href: "/V2/assets/site.css?v=<12 hex do SHA-256>"
-```
-
-`Routes::assets` só libera `Cache-Control: public, max-age=31536000, immutable` quando `?v=` casa com `Asset::version()`; URL ausente ou divergente responde `404`. Não existe fallback que troque `immutable` por revalidação.
-
-`CachePlan::public`, sem hash, aceita no máximo `86400 s` (1 dia). Com `AssetVersion` gerado pelo router, o preset canônico é `CachePlan::asset(version)`: `public, max-age=31536000, immutable` (1 ano). `CachePlan::versioned(duration, AssetVersion)` cobre outros prazos longos com revalidação. A macro só emite prazo curto e `RouteSpec::CACHE` é const, então esse plano vive no asset montado, não em `#[route(cache = ...)]`.
-
-## Política de resposta na macro
-
-`#[route]` também declara a política de resposta, sem `impl RouteSpec` manual:
+O mesmo registry gera a superfície de IA:
 
 ```rust
-#[route(
-    GET,
-    "/health",
-    "lab.health",
-    auth = public,
-    cache = public(60, "fire-test-1"),
-    last_modified = 1_700_000_000,
-    vary = ["accept-encoding"]
-)]
-#[derive(Deserialize)]
-struct Health;
+use router_auy::projection::Surface;
+
+let surface = Surface::from_registry(app.registry(), origin, canonical_origin);
+for tool in surface.tools() { /* ToolDescriptor */ }
+for form in surface.webmcp_forms() { /* WebMcpForm; path com captura não vira form */ }
+let events = surface.agent_events(); // AgentEvent::ToolProposed por tool
 ```
 
-Opções aditivas: `handler_cache = bool`, `head_static = bool`, `content_type = "type"`,
-`cookie = session("name")`, `form_method = ignore|put|put_patch|put_patch_delete`,
-`preload = ["path", ...]`, `indexable = bool` e `csp = strict|same_origin|inline|CAMINHO`. O estado entra
-em `scope! { state: S, ... }` e é lido por `ctx.extension::<State<S>>()`. `same_origin` usa
-`Csp::STATIC`, com `script-src 'self' 'nonce-{nonce}'` sem `strict-dynamic` e
-`style-src 'self' 'unsafe-inline'` para scripts legados que escrevem atributos `style`. `inline`
-usa `Csp::INLINE`: `script-src 'self' 'unsafe-inline'` sem nonce nem hash de script, para widgets
-cujo código inline muda com frequência; é opção por rota, nunca default. Um `CAMINHO` para uma
-constante `Csp` permite hashes ou origens adicionais. `CONTENT_LENGTH`, `CSRF` de rota e
-`SPECULATION_RULES` seguem fora da macro; ADRs [0008](docs/adr/0008-opcoes-de-politica-de-resposta-na-macro.md)
-e [0013](docs/adr/0013-csp-inline-sob-demanda.md) registram os limites.
+Operação entra quando a política é same-origin ou a origem está na allowlist. A ordem é a canônica
+do registry.
 
-## Headers de responsabilidade do consumidor
+## Erros
 
-Use `Routes::with_response_headers([...])` antes de qualquer `mount` para defaults globais
-como `Accept-CH`, `COEP`, `Reporting-Endpoints`, `Server-Timing` ou `X-Robots-Tag`:
+`RouteError` é `non_exhaustive` e cobre registry, manifesto, origem, CSRF, autenticação, request,
+corpo, limite, path, método, pré-condição e confirmação. O envelope HTTP traz `code`, `message` e
+`retryable`; `RouteError::envelope()` (diagnóstico) acrescenta `reproduce` e `hint`. A resposta HTTP
+nunca expõe comando de reprodução, dica de boot nem path cru.
 
-```rust
-let routes = Routes::new(())
-    .with_response_headers([("x-robots-tag", "none")])
-    .mount(handler);
-```
-
-Nomes e valores são validados no `finish()`; baseline (`X-Content-Type-Options`, CSP, CORP/COOP,
-HSTS, `Permissions-Policy`, etc.) é imutável e tentar alterá-lo devolve `UnsafeManifest`. Defaults
-usam `entry().or_insert()`: header já presente na resposta vence. O outro caminho é o handler
-devolver `Response` com seus próprios headers; com `HANDLER_CACHE`, `Cache-Control`, `ETag`,
-`Content-Type`, `Content-Length` e `CSP` pertencem ao handler. ADR
-[0009](docs/adr/0009-cabecalhos-de-proxy-cors-digest-e-consumidor.md).
-
-## Documentos selados com `HANDLER_CACHE`
-
-Quando a identidade da resposta vem de um manifesto, o handler pode devolver o documento selado
-sem reimplementar requisição condicional:
-
-```rust
-async fn home(ctx: Ctx<HomeParams>) -> RouteResult {
-    let site = ctx.extension::<State<Arc<Site>>>().expect("estado");
-    Ok(site.index.document_response(ctx.method(), ctx.headers()))
-}
-```
-
-O helper deriva `200`, `304` ou `412` de `If-Match`, `If-None-Match`, `If-Modified-Since` e
-`If-Unmodified-Since`, devolve corpo vazio em `HEAD` e emite `ETag`, `Repr-Digest`,
-`Content-Type`, `Content-Length` e `Cache-Control: public, no-cache`. Assets montados seguem com
-cache imutável e não usam essa rota. ADR
-[0010](docs/adr/0010-documentos-selados-em-handler-cache.md).
-
-## Entrada e saída declaradas
-
-```rust
-use router_auy::contract::Project;
-use router_auy::prelude::*;
-
-#[derive(Deserialize)]
-struct CreateBody { value: u32 }
-
-#[derive(Deserialize)]
-struct Filter { page: Option<u32> }
-
-struct ItemView { value: u32 }
-
-impl Project for ItemView {
-    type Body = axum::body::Body;
-    fn project(self) -> axum::response::Response<axum::body::Body> {
-        axum::response::Response::new(axum::body::Body::from(self.value.to_string()))
-    }
-}
-
-#[route(
-    POST,
-    "/items",
-    "items.create",
-    handler = create,
-    auth = public,
-    effect = mutating,
-    body = CreateBody,
-    query = Filter,
-    output = ItemView
-)]
-#[derive(Deserialize)]
-struct Create;
-
-async fn create(ctx: Ctx<Create>) -> RouteResult<ItemView> {
-    let body = ctx.decoded_body().ok_or(RouteError::InvalidRequest { reason: "missing body" })?;
-    let _page = ctx.decoded_query().and_then(|query| query.page);
-    Ok(ItemView { value: body.value })
-}
-```
-
-## Invariantes verificadas
-
-`route.registry.closed` · `route.link.internal_only` · `route.headers.canonical` · `route.authority.before_effect` · `route.conditional.before_use_case` · `route.head.equivalent` · `asset.manifest.exact` · `asset.cache.immutable` · `asset.range.single` · `route.origin.fail_closed` · `route.bearer.verified_only` · `route.middleware.budgeted` · `route.cache.vary_aware` · `route.error.http_redacted` · `route.body.status_canonical` · `route.ctx.extension_typed` · `route.nonce.redacted` · `route.path.syntax_closed` · `route.middleware.qualified` · `route.app.global_middleware` · `route.validation.before_effect` · `route.output.declared`
-
-A lista completa, com teste nomeado e contraexemplo, está em [`MODULE.md`](MODULE.md).
+Status canônicos: corpo acima do orçamento `413`; mídia não suportada `415`; sintaxe inválida
+`400`; não autenticado `401` com `WWW-Authenticate`; origem/CSRF/permissão `403`; confirmação
+pendente `409`; limite `429`; pré-condição `412`; cedo demais `425`; path/operação desconhecida
+`404`; método `405` com `Allow`.
 
 ## Não fazer
 
-- Não usar `get_route!`, `route!`, `params!`, `mount` ou `mount_raw`: saíram da superfície em 0.2.0.
-- Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para `link`/`Redirect`.
-- Não confiar em `Authorization: Bearer` como evidência de autoridade; só o authorizer decide.
+- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.2.0. `mount`/`mount_raw` existem só
+  como costuras internas.
+- Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para
+  `link`/`Redirect`.
+- Não confiar em `Authorization: Bearer` como autoridade.
 - Não esperar que `auth = public` desligue headers, CSRF ou orçamento.
 - Não escrever `parts_mut` nem mapa mutável de extensões.
-- Não editar `llms.txt`, `llms-full.txt` ou `index.json` à mão.
-- Não escrever `?v=` à mão, não esperar fallback revalidável e não usar `CachePlan::public` para prazo longo.
+- Não configurar origem/CSRF/limites depois do mount.
+- Não escrever `?v=` à mão nem esperar fallback revalidável.
+- Não editar `llms.txt`, `llms-full.txt`, `index.json`, golden ou sidecar à mão.
 
-## Verificação
+## Verificar
 
 ```sh
 ./tools/verify.sh
@@ -295,6 +428,8 @@ cargo test --workspace --no-default-features --locked
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 ```
 
-`--strict` encerra `false` enquanto houver `not_run`; não é selo de pronto. O que foi medido está em [`docs/evidence/README.md`](docs/evidence/README.md).
+`--strict` encerra `false` enquanto houver `not_run`; não é selo de pronto. O que foi medido está
+em [`docs/evidence/README.md`](docs/evidence/README.md).
 
-Leitura: [`README.md`](README.md) → [`MODULE.md`](MODULE.md) → [`llms.txt`](llms.txt) → [`llms-full.txt`](llms-full.txt) → [`SKILL.md`](SKILL.md). Decisões: [`docs/adr/`](docs/adr/).
+Leitura: [`README.md`](README.md) → [`MODULE.md`](MODULE.md) → [`llms.txt`](llms.txt) →
+[`llms-full.txt`](llms-full.txt) → [`SKILL.md`](SKILL.md). Decisões: [`docs/adr/`](docs/adr/).

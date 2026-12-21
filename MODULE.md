@@ -70,7 +70,7 @@ commands:
   verify: ./tools/verify.sh
   context: ./tools/verify.sh --json
   bench: cargo bench --bench overhead
-read_first: [MODULE.md, src/lib.rs, src/contract.rs, src/adapter.rs, src/policy.rs]
+read_first: [MODULE.md, src/lib.rs, src/contract/mod.rs, src/adapter/mod.rs, src/policy/mod.rs]
 invariants:
   - id: route.registry.closed
     rule: "Operação fora do registro falha com unmatched.operation e lista de opções, nunca ação padrão."
@@ -308,10 +308,10 @@ invariants:
     oracle: derived
     counterexample: "Routes::new compila com estado Send + Sync que não é Clone."
   - id: route.surface.attribute_only
-    rule: "Declaração pública usa #[route], #[middleware], #[app] e scope!; macro_rules antigos e mount_raw não existem na superfície."
+    rule: "Declaração pública usa #[route], #[middleware], #[app] e scope!; macro_rules antigos não existem, e mount/mount_raw são costuras doc(hidden), não superfície de uso."
     test: legacy_declaration_surface_is_absent
     oracle: derived
-    counterexample: "get_route! ou mount_raw ainda compila e oferece segunda forma de declarar a mesma operação."
+    counterexample: "get_route! ainda compila e oferece segunda forma de declarar a mesma operação."
   - id: route.default.closed
     rule: "AUTH default é Authenticated; EFFECT é derivado do método; cache público só é resolvido automaticamente em leitura pública; nenhum atalho desliga autoridade, CSRF ou headers."
     test: safe_defaults_are_closed
@@ -448,7 +448,7 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 
 ## Estado de publicação
 
-- Versão `0.1.0` preparada para publicação; tag `v0.1.0` pendente.
+- Versão `0.1.0`: base anterior, não publicada; sem baseline no crates.io.
 - Versão `0.2.0`: quebra total em relação a `0.1.0`, ainda não publicada.
 - Grafo publicado na ordem folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`. O parser/codegen vive no módulo privado `codegen` de `router-auy-macros`; o consumidor declara só `router-auy`. Enquanto `router-auy-macros` não estiver no registry, `pkg.check` e `pkg.dry_run` ficam `not_run` com dono `release`.
 - Upload ao crates.io não realizado nesta sessão; procedimento em [`docs/ops/README.md`](docs/ops/README.md).

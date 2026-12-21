@@ -1,14 +1,19 @@
 # router-auy
 
-> `router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, o `Ctx<R>` atende a requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino ou autoridade.
+> `router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a
+> requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino
+> ou autoridade.
 
-Versão `0.2.0`, não publicada, com quebra total em relação a `0.1.0`. Rust 1.92+ (edition 2024). Um único produto declarado pelo consumidor: `router-auy`; o companion `router-auy-macros` contém parser/codegen em módulo privado e ainda não está no registry, então `pkg.check` e `pkg.dry_run` permanecem `not_run`. Corpo em stream por `Ctx::body_stream()` e `multipart` opcional por `#[route(body_decoder = ...)]`, com limite efetivo igual a `BUDGET.body_bytes`, não os 2 MB do axum. Contrato canônico: [`MODULE.md`](MODULE.md). Gate local: `./tools/verify.sh`. Em conflito, `MODULE.md` vence.
+Versão `0.2.0`, não publicada, com quebra total em relação a `0.1.0`. Rust 1.92+ (edition 2024).
+O consumidor declara só `router-auy`; `router-auy-macros` é companion interno com parser/codegen.
+Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md` vence.
 
 - [Contexto completo para agentes](llms-full.txt)
 - [Guia de uso](USAGE.md)
 - [Skill para agentes](SKILL.md)
 - [Contrato do crate](MODULE.md)
 - [Histórico de versões](CHANGELOG.md)
+- [Índice da documentação](docs/README.md)
 - [Superfície v2](docs/adr/0004-superficie-v2-atributos.md)
 - [Sintaxe de path e query repetida](docs/adr/0005-sintaxe-path-e-query-repetida.md)
 - [Hardening das referências externas](docs/adr/0006-hardening-das-referencias-externas.md)
@@ -16,30 +21,60 @@ Versão `0.2.0`, não publicada, com quebra total em relação a `0.1.0`. Rust 1
 - [Cabeçalhos de proxy, CORS, digest e consumidor](docs/adr/0009-cabecalhos-de-proxy-cors-digest-e-consumidor.md)
 - [Hash de invalidação para cache longo](docs/adr/0014-hash-de-invalidacao-para-cache-longo.md)
 - [Corpo em stream e decoder extensível](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md)
-- [Índice da documentação](docs/README.md)
 
 ## Fatos canônicos
 
-- Superfície v2: `#[route]`, `#[middleware]`, `#[app]` e `scope!`. `get_route!`, `route!`, `params!`, `mount` e `mount_raw` saíram da API.
-- `#[route]` exige METHOD; `:id` é normalizado para `{id}` do `matchit`. Path é sintaxe fechada: sem `?`, regex, catch-all, fragmento, captura duplicada ou mais de 26 capturas.
-- `auth` default é autenticado, `effect` é derivado do método e `auth = public` é explícito. Autoridade, CSRF e headers canônicos não têm opt-out.
-- `scope! { state, with: [...], routes: [...] }` aplica configuração antes de qualquer `mount`; `finish()` devolve `Result<App, RouteError>` e prova duplicidade em compile time.
-- `#[app(middleware = [...])]` aplica middleware global; `middleware = [a::check]` preserva o path qualificado.
-- Middleware roda depois de origem/IP/CSRF e da decisão `304`, sob `TIMEOUT` e `max_concurrent`.
-- `#[route(..., body = T, query = Q, output = T)]` valida entrada antes do handler e projeta a saída. Leitura: `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.extension::<T>()` e `ctx.queries(name)`.
-- Política de resposta na macro: `last_modified`, `handler_cache`, `head_static`, `content_type`, `vary`, `cookie = session("...")`, `form_method`, `preload`, `indexable` e `csp = strict|same_origin|CAMINHO`; um caminho para constante `Csp` permite hashes por página.
-- `client_ip` lê `Forwarded` antes de `X-Forwarded-For`, só atrás de proxy confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
-- CORS vem de `OriginPolicy`: `with_credentials()`, `with_readable_headers()` e opções `cors_credentials`/`cors_expose`; preflight não concede origem a método não registrado.
-- `Repr-Digest` é derivado do bytes completo em assets e `untrusted_file`, inclusive em `206`.
-- `Routes::with_response_headers([...])` é o caminho validado no boot para headers do consumidor; baseline é imutável e handler prevalece.
-- `Asset::document_response(ctx.method(), ctx.headers())` é o caminho sancionado para documentos selados com `HANDLER_CACHE`: condicionais completos, `HEAD` sem corpo e headers de representação derivados do manifesto.
-- `AssetVersion::from_bytes(&bytes)` e `Asset::new` calculam o SHA-256 no router; `Asset::versioned_url()` gera `?v=`. O consumidor nunca escreve o hash.
-- Sem `AssetVersion`, `CachePlan::public` e `#[route(cache = public(...))]` limitam-se a 86400 s e recusam prazo maior em compilação; com hash, `CachePlan::asset` permite `public, max-age=31536000, immutable` (1 ano) e URL divergente recebe `404`.
-
-- O envelope HTTP omite `reproduce`, hints de boot e path cru; esses campos existem só no envelope de diagnóstico.
-- Features: `default = ["axum-adapter", "serve"]`. `--no-default-features` mantém o contrato puro, sem adaptador, macros, `Ctx` ou `serve`.
-- Um `Arc<RouteRuntime>` por requisição; sem roteador próprio, `IntoResponse` paralelo ou extractor arbitrário.
+- Superfície v2: `#[route]`, `#[middleware]`, `#[app]` e `scope!`. `get_route!`, `route!` e
+  `params!` saíram; `mount`/`mount_raw` são costuras `doc(hidden)`, não superfície de uso.
+- `#[route]` exige METHOD; `:id` é normalizado para `{id}` do `matchit`. Path é sintaxe fechada:
+  sem `?`, `#`, regex, catch-all, captura duplicada ou mais de 26 capturas.
+- `auth` default é autenticado, `effect` deriva do método e `auth = public` é explícito. Autoridade,
+  CSRF e headers canônicos não têm opt-out.
+- `scope! { state, with: [...], routes: [...] }` configura antes de qualquer mount; `finish()`
+  devolve `Result<App, RouteError>` e `#[app]` o chama. Duplicidade de método+path e de operação é
+  provada em compile time.
+- `finish()` também recusa rota autenticada sem authorizer ou sem `WWW-Authenticate`, efeito
+  consequente sem ledger, HTML sem fonte de nonce, sessão/mutação autenticada sem CSRF e origem
+  canônica ausente para rota same-origin não segura.
+- Middleware roda depois de origem/IP/rate limit/CSRF, `_method`, autoridade, confirmação e do
+  atalho `304`; sob `timeout`/`max_concurrent`; antes da decodificação e do handler.
+- `#[route(..., body = T, query = Q, output = T)]` valida a entrada antes do handler e projeta a
+  saída com `Project`. Leia com `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.params()`,
+  `ctx.queries(name)` e `ctx.extension::<T>()`.
+- Opções de `#[route]`: `handler`, `middleware`, `auth`, `effect`, `body`, `query`, `output`,
+  `body_decoder`, `budget`, `timeout`, `cache`, `last_modified`, `handler_cache`, `head_static`,
+  `content_type`, `vary`, `cookie`, `form_method`, `csp`, `preload`, `indexable`, `origins`,
+  `cors_credentials`, `cors_expose`.
+- Defaults: `Budget` de 1 MiB/1024 eventos/64 concorrentes, `Csp::STRICT`, `content_type`
+  `application/json`, `OriginPolicy::SAME_ORIGIN`, cookie nenhum, `FormMethod::IGNORE`. `GET`/`HEAD`
+  público e de leitura ganha cache `public(60, "v1")`; o resto é `PRIVATE`.
+- `client_ip` lê `Forwarded` antes de `X-Forwarded-For`, da direita para a esquerda, só atrás de
+  proxy confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
+- CORS vem de `OriginPolicy`: `origins`, `cors_credentials`, `cors_expose`. Preflight não concede
+  origem a método não registrado.
+- `Repr-Digest` é derivado dos bytes completos em assets e `untrusted_file`, inclusive em `206`.
+- `Routes::with_response_headers([...])` valida pares no boot; baseline é imutável e header do
+  handler prevalece. `with_security_headers(SecurityHeaders::MODERN|NONE)` ajusta o baseline.
+- `Asset::document_response(ctx.method(), ctx.headers())` serve documento selado em operação com
+  `handler_cache`: condicionais completos, `HEAD` sem corpo e headers de representação.
+- `AssetVersion::from_bytes`/`Asset::new` calculam o SHA-256 no router; `Asset::versioned_url()`
+  gera `?v=`. Sem versão, `CachePlan::public` e `cache = public(...)` limitam a 86400 s; com hash,
+  `CachePlan::asset` permite 1 ano imutável. URL divergente é `404`.
+- `Ctx::body_stream()` entrega frames; `multipart` é feature opcional com `FromMultipart`,
+  `decode::<T>` e `field_error`. O limite efetivo é `BUDGET.body_bytes`, não os 2 MB do axum.
+- `Routes::assets`, `special(SpecialFile)` e `service_worker(Asset)` montam manifestos fechados;
+  `SpecialPath` é allowlist e `/sw.js` é revalidado, nunca imutável.
+- `untrusted_file(bytes, DetectedType::from_bytes(...)?, name)` é o único caminho para conteúdo de
+  usuário: sem variante para HTML, SVG ou JavaScript.
+- `Surface::from_registry(&registry, origin, canonical)` projeta `tools()`, `webmcp_forms()` e
+  `agent_events()` do mesmo registry.
+- Envelope HTTP: `code`, `message`, `retryable?`; sem `reproduce`, dica de boot ou path cru.
+  Diagnóstico por `RouteError::envelope()`.
+- Features: `default = ["axum-adapter", "serve"]`; `multipart` opt-in; `--no-default-features`
+  mantém o contrato puro, sem adaptador, macros, `Ctx` ou `serve`.
+- Gate local: `./tools/verify.sh` (`--json`, `--strict`); `--strict` não é selo de pronto.
 
 ## Leitura recomendada
 
-`llms.txt` (índice) → `USAGE.md` (guia) → `MODULE.md` (contrato) → `llms-full.txt` (contexto) → `SKILL.md` (regras de uso). O material de `docs/design/` é histórico, não normativo.
+`llms.txt` (índice) → `USAGE.md` (por tarefa) → `MODULE.md` (contrato) → `llms-full.txt` (referência
+compacta) → `SKILL.md` (regras de agente). `docs/design/` é histórico, não normativo.

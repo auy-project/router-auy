@@ -6,7 +6,7 @@ declaradas, invariantes, cache de assets versionados e verificação.
 
 Complementos neste diretório e em `docs/`:
 
-- [`../adr/`](../adr/) — decisões 0001 a 0014, com 0004 a 0007 cobrindo a superfície `0.2.0` e 0014 fechando o cache de assets versionado.
+- [`../adr/`](../adr/) — decisões 0001 a 0015: 0004 a 0007 cobrem a superfície `0.2.0`, 0014 o cache de assets versionado e 0015 o corpo em stream com decoder extensível.
 - [`../ops/README.md`](../ops/README.md) — empacotamento, ensaio de publicação e owners.
 - [`../evidence/README.md`](../evidence/README.md) — o que foi medido e o que ficou `not_run`.
 - [`../README.md`](../README.md) — mapa geral da documentação.

@@ -75,7 +75,7 @@ determinismo tiveram prioridade sobre performance, conforme `13-otimizacao-deter
 | Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente e não há versão publicada | `api` | `cargo semver-checks` contra `0.1.0` após o primeiro upload |
 | Snapshot de API pública | `api.snapshot` está `not_run`: `cargo public-api` ausente e sem baseline revisado | `api` | `cargo public-api` → `docs/ref/api.txt` |
 | Atribuição de CPU por função dentro de uma requisição | O gate de instrumentação prova presença/target, não perfil temporal; o mapa vem do bench de operações | `auy-router` | `cargo bench --bench profile_ops` |
-| Upload ao crates.io | `pkg.check`/`pkg.dry_run` passam; nenhum upload nesta sessão | `release` | `cargo publish -p router-auy --locked` |
+| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` até `router-auy-macros` estar no registry; nenhum upload nesta sessão | `release` | `cargo publish -p router-auy --locked` |
 | `ctx --brief`, golden, sidecar e orçamento de 5 arquivos / 12.288 bytes | CLI AIOA ausente; `commands.context` é somente `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
 | Alocações, CPU, RSS e custo em produção | Fora do benchmark interno; medido só em harness externo | `auy-router` | `cargo bench --bench overhead` e harness externo |
 | Sonar, Miri, fuzz contínuo e prova Verus | Gates `not_run` com dono e `required_at` no catálogo | `quality` / `security` / `core` | `./tools/verify.sh --json` |

@@ -30,7 +30,7 @@ Quebra total em relação a `0.1.0`.
 
 ### Mudado
 
-- `#[route]` exige METHOD; `:id` é traduzido em macro para `{id}` do `matchit`. `get_route!`, `route!`, `params!`, `mount` e `mount_raw` foram removidos.
+- `#[route]` exige METHOD; `:id` é traduzido em macro para `{id}` do `matchit`. `get_route!`, `route!` e `params!` foram removidos; `mount`/`mount_raw` permanecem só como costuras `doc(hidden)` da macro e de testes.
 - Defaults fechados: autenticação por default, efeito derivado do método e cache público resolvido só em leitura pública. Autoridade, CSRF e headers canônicos não têm opt-out.
 - `scope!` prova duplicidade de método+path e de operação em compile time.
 - `RouteSpec::Query` passou a ser type associado obrigatório; implementações manuais declaram `type Query = ();`.

@@ -5,6 +5,9 @@ consumidor declara apenas `router-auy`; `router-auy-macros` é o companion que c
 codegen em módulo privado, publicado antes da superfície e nunca recomendado como dependência
 direta. `commons-auy 0.1.1` já está no registry.
 
+Enquanto `router-auy-macros` não estiver no registry, os gates `pkg.check` e `pkg.dry_run` são
+`not_run` (dono `release`); os comandos abaixo são o procedimento, não um resultado medido.
+
 ## Dono
 
 `auy-router` é o dono do gate e da crate (`MODULE.md`). O upload é feito por owner de time do
