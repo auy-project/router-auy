@@ -27,7 +27,8 @@ multipart = ["axum-adapter", "axum/multipart"]
 
 [dependencies]
 axum = { version = "0.8.9", optional = true, features = ["json"] }
-commons-auy = { path = "../../../commons-auy", version = "0.1.1" }
+commons-auy = "0.1.1"
+
 bytes = "1"
 form_urlencoded = "1"
 hex = "0.4"

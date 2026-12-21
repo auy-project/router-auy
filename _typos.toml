@@ -179,3 +179,13 @@ precisou = "precisou"
 experimentos = "experimentos"
 transportar = "transportar"
 foto = "foto"
+
+# Termos pt-BR e identificadores legítimos sinalizados no CI.
+acessor = "acessor"
+compromisso = "compromisso"
+fo = "fo"
+formar = "formar"
+interpolar = "interpolar"
+odf = "odf"
+otimize = "otimize"
+wrk = "wrk"

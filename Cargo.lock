@@ -157,6 +157,8 @@ dependencies = [
 [[package]]
 name = "commons-auy"
 version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67ff21ac5a34e0a0e3da541553ce1ff4f57ae17a4e174be2d8e07b3b42b5d7a6"
 dependencies = [
  "hmac",
  "sha2",
