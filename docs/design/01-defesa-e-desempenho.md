@@ -57,7 +57,7 @@ Todas as provas abaixo são **propostas**; nenhuma foi executada. Os nomes em `M
 
 ## 5) Gates — nenhum específico ativo
 
-Nenhum gate específico deste crate entra em `verify` por padrão. Valem os gates base do catálogo AIOA e os condicionais já declarados. Um rótulo novo só vira gate se o sinal **não** estiver coberto pelos testes da §4, com linha de base, ADR ligada ao diff e teste de remoção; se desligá-lo não muda diff, erro ou custo, ele sai. Regra canônica em [`00-rascunho-de-decisoes.md`](../../../FRAMEWORK/docs/design/00-rascunho-de-decisoes.md).
+Nenhum gate específico deste crate entra em `verify` por padrão. Valem os gates base do catálogo AIOA e os condicionais já declarados. Um rótulo novo só vira gate se o sinal **não** estiver coberto pelos testes da §4, com linha de base, ADR ligada ao diff e teste de remoção; se desligá-lo não muda diff, erro ou custo, ele sai. Regra canônica registrada em `docs/implementation/02-validacao.md` neste workspace.
 
 ## 6) Limites honestos
 

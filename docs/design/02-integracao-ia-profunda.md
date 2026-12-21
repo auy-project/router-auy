@@ -3,7 +3,7 @@
 > **Estado:** proposta de desenho. Não é contrato, não ativa gate, não autoriza release.
 > **Norma:** [`../../MODULE.md`](../../MODULE.md) e `../../../AIOA-thesis/tese/`; em divergência, o
 > `MODULE.md` prevalece.
-> **Documento de conjunto:** [`../../../FRAMEWORK/docs/design/07-integracao-ia-profunda.md`](../../../FRAMEWORK/docs/design/07-integracao-ia-profunda.md).
+> **Documento de conjunto:** `FRAMEWORK/docs/design/07-integracao-ia-profunda.md` (fora deste pacote, não verificado aqui).
 
 ## 1. O que este crate possui neste elo
 
