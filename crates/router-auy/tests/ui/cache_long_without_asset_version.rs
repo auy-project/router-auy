@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use router_auy::contract::CachePlan;
 
-const CACHE: CachePlan = CachePlan::public(Duration::from_secs(90_000), "v1");
+const CACHE: CachePlan = CachePlan::versioned(Duration::from_secs(90_000), "v1");
 
 fn main() {
     let _ = CACHE;
