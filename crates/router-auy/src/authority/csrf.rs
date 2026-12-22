@@ -23,6 +23,7 @@ pub struct CsrfConfig {
     secret: Arc<[u8]>,
     cookie: &'static str,
     header: &'static str,
+    field: &'static str,
     session_cookie: &'static str,
 }
 
@@ -34,6 +35,7 @@ impl CsrfConfig {
             secret: Arc::from(secret.into()),
             cookie: "__Host-csrf",
             header: "x-csrf-token",
+            field: "_csrf",
             session_cookie,
         }
     }
@@ -61,6 +63,19 @@ impl CsrfConfig {
         self.header
     }
 
+    /// Nome do campo de formulário que pode carregar o token.
+    #[must_use]
+    pub const fn field_name(&self) -> &'static str {
+        self.field
+    }
+
+    /// Sobrescreve o campo de formulário aceito como token (`_csrf` por default).
+    #[must_use]
+    pub const fn with_field(mut self, field: &'static str) -> Self {
+        self.field = field;
+        self
+    }
+
     /// Token ligado à sessão.
     pub fn token(&self, session: &str) -> Result<String, RouteError> {
         let mut mac =
@@ -74,19 +89,36 @@ impl CsrfConfig {
     /// Valida presença, double-submit, vínculo com a sessão e tempo constante.
     pub fn validate(&self, headers: &HeaderMap) -> Result<(), RouteError> {
         auy_trace_result!(public, "route", "route.csrf.validate", {
-            self.validate_inner(headers)
+            self.validate_inner(headers, None)
         })
     }
 
-    fn validate_inner(&self, headers: &HeaderMap) -> Result<(), RouteError> {
+    /// Valida usando o header ou, na ausência dele, o token extraído do campo
+    /// de formulário (`field_name`).
+    #[cfg(feature = "axum-adapter")]
+    pub(crate) fn validate_with_token(
+        &self,
+        headers: &HeaderMap,
+        form_token: Option<&[u8]>,
+    ) -> Result<(), RouteError> {
+        auy_trace_result!(internal, "route", "route.csrf.validate_form", {
+            self.validate_inner(headers, form_token)
+        })
+    }
+
+    fn validate_inner(
+        &self,
+        headers: &HeaderMap,
+        form_token: Option<&[u8]>,
+    ) -> Result<(), RouteError> {
         let session =
             cookie_value(headers, self.session_cookie).ok_or(RouteError::Unauthenticated)?;
         let cookie_token = cookie_value(headers, self.cookie).ok_or(RouteError::CsrfInvalid)?;
         let presented = headers
             .get(self.header)
-            .and_then(|value| value.to_str().ok())
-            .ok_or(RouteError::CsrfInvalid)?
-            .as_bytes();
+            .map(http::HeaderValue::as_bytes)
+            .or(form_token)
+            .ok_or(RouteError::CsrfInvalid)?;
         if !bool::from(cookie_token.as_bytes().ct_eq(presented)) {
             return Err(RouteError::CsrfInvalid);
         }
@@ -140,6 +172,16 @@ impl CsrfConfig {
         {
             return Err(RouteError::UnsafeManifest {
                 reason: "header CSRF precisa ser token minúsculo",
+            });
+        }
+        if self.field.is_empty()
+            || !self
+                .field
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+        {
+            return Err(RouteError::UnsafeManifest {
+                reason: "campo CSRF inválido",
             });
         }
         Ok(())

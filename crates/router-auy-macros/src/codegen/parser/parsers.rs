@@ -6,8 +6,8 @@ use syn::spanned::Spanned;
 use syn::{Error, Expr, ExprCall, LitStr, Member, Path, Result, Token, bracketed};
 
 use super::options::{
-    AuthOption, BudgetOption, CacheOption, CorpOption, CspOption, CsrfOption, EffectOption,
-    FormMethodOption, ReferrerPolicyOption,
+    AuthOption, BudgetOption, CacheOption, CookieOption, CorpOption, CspOption, CsrfOption,
+    EffectOption, FormMethodOption, ReferrerPolicyOption,
 };
 
 pub(super) fn parse_eq(input: ParseStream<'_>) -> Result<()> {
@@ -167,6 +167,82 @@ pub(super) fn parse_cookie(input: ParseStream<'_>) -> Result<LitStr> {
             "cookie exige um nome literal string",
         )),
     }
+}
+
+pub(super) fn parse_cookies(input: ParseStream<'_>) -> Result<Vec<CookieOption>> {
+    let list;
+    bracketed!(list in input);
+    let expressions = Punctuated::<Expr, Token![,]>::parse_terminated(&list)?;
+    let mut cookies = Vec::new();
+    for expression in expressions {
+        let Expr::Call(ExprCall { func, args, .. }) = &expression else {
+            return Err(Error::new(
+                expression.span(),
+                "cookies inválido; use `[session(\"__Host-name\"), transient(\"__Host-name\", segundos)]`",
+            ));
+        };
+        let name = ident_name(func)?.to_ascii_lowercase();
+        match name.as_str() {
+            "session" if args.len() == 1 => match args.first() {
+                Some(Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(cookie),
+                    ..
+                })) => cookies.push(CookieOption::Session(cookie.clone())),
+                _ => {
+                    return Err(Error::new(
+                        expression.span(),
+                        "cookie exige um nome literal string",
+                    ));
+                }
+            },
+            "transient" if args.len() == 2 => {
+                let name = match args.first() {
+                    Some(Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(cookie),
+                        ..
+                    })) => cookie.clone(),
+                    _ => {
+                        return Err(Error::new(
+                            expression.span(),
+                            "cookie exige um nome literal string",
+                        ));
+                    }
+                };
+                let seconds = match args.last() {
+                    Some(Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Int(seconds),
+                        ..
+                    })) => seconds.base10_parse::<u64>()?,
+                    _ => {
+                        return Err(Error::new(
+                            expression.span(),
+                            "cookie transitório exige prazo em segundos",
+                        ));
+                    }
+                };
+                if seconds == 0 {
+                    return Err(Error::new(
+                        expression.span(),
+                        "cookie transitório exige prazo positivo",
+                    ));
+                }
+                cookies.push(CookieOption::Transient(name, seconds));
+            }
+            _ => {
+                return Err(Error::new(
+                    expression.span(),
+                    "cookies inválido; use `session(\"__Host-name\")` ou `transient(\"__Host-name\", segundos)`",
+                ));
+            }
+        }
+    }
+    if cookies.is_empty() {
+        return Err(Error::new(
+            input.span(),
+            "cookies exige ao menos um cookie declarado",
+        ));
+    }
+    Ok(cookies)
 }
 
 pub(super) fn parse_form_method(input: ParseStream<'_>) -> Result<FormMethodOption> {

@@ -8,10 +8,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use axum::body::Body;
-use axum::extract::Request;
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use http_body_util::BodyExt as _;
 use router_auy::contract::Project;
 use router_auy::prelude::*;
 use tower::ServiceExt as _;
@@ -66,7 +63,6 @@ async fn app_global_middleware_runs_once() {
 }
 
 mod auth {
-    use axum::extract::Request;
     use router_auy::prelude::*;
 
     #[middleware]
@@ -117,7 +113,7 @@ struct ExtensionRoute;
 
 async fn extension(ctx: Ctx<ExtensionRoute>) -> RouteResult {
     let value = ctx.extension::<Marker>().map_or(0, |marker| marker.0);
-    Ok(value.to_string().into_response())
+    Ok(response::text(value.to_string()))
 }
 
 #[tokio::test]
@@ -135,9 +131,12 @@ async fn ctx_reads_middleware_extension() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+    let body = response
+        .into_body()
+        .collect()
         .await
-        .expect("body");
+        .expect("body")
+        .to_bytes();
     assert_eq!(body.as_ref(), b"7");
 }
 
@@ -177,15 +176,18 @@ async fn declared_output_is_projected() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+    let body = response
+        .into_body()
+        .collect()
         .await
-        .expect("body");
+        .expect("body")
+        .to_bytes();
     assert_eq!(body.as_ref(), b"view");
 }
 
 static HANDLER_CALLED: AtomicBool = AtomicBool::new(false);
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Payload {
     value: u64,
 }
@@ -197,7 +199,7 @@ struct Declared;
 async fn declared(ctx: Ctx<Declared>) -> RouteResult {
     HANDLER_CALLED.store(true, Ordering::SeqCst);
     let value = ctx.decoded_body().map_or(0, |payload| payload.value);
-    Ok(value.to_string().into_response())
+    Ok(response::text(value.to_string()))
 }
 
 #[tokio::test]
@@ -242,8 +244,6 @@ async fn declared_body_query_are_validated_before_handler() {
         .expect("response");
     assert_eq!(valid.status(), StatusCode::OK);
     assert!(HANDLER_CALLED.load(Ordering::SeqCst));
-    let body = axum::body::to_bytes(valid.into_body(), usize::MAX)
-        .await
-        .expect("body");
+    let body = valid.into_body().collect().await.expect("body").to_bytes();
     assert_eq!(body.as_ref(), b"42");
 }

@@ -121,7 +121,7 @@ pub enum SameSite {
     None,
 }
 
-/// Política de cookie de sessão.
+/// Política de cookie declarado na resposta.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CookiePolicy {
     /// Nome, com prefixo `__Host-` quando possível.
@@ -134,6 +134,9 @@ pub struct CookiePolicy {
     pub secure: bool,
     /// `HttpOnly`.
     pub http_only: bool,
+    /// Prazo máximo permitido em `Max-Age`; `None` só aceita cookie de sessão
+    /// (ou `Max-Age=0` para deleção).
+    pub max_age: Option<Duration>,
 }
 
 impl CookiePolicy {
@@ -144,6 +147,7 @@ impl CookiePolicy {
         same_site: SameSite::Lax,
         secure: true,
         http_only: true,
+        max_age: None,
     };
 
     /// Cookie de sessão `__Host-` no path raiz.
@@ -155,6 +159,23 @@ impl CookiePolicy {
             same_site: SameSite::Lax,
             secure: true,
             http_only: true,
+            max_age: None,
+        }
+    }
+
+    /// Cookie transitório `__Host-` com prazo máximo em `Max-Age`.
+    ///
+    /// O handler pode setar `Max-Age` entre `0` (deleção) e `max_age`; a
+    /// política recusa `Expires` sem `Max-Age` para não depender de relógio.
+    #[must_use]
+    pub const fn transient(name: &'static str, max_age: Duration) -> Self {
+        Self {
+            name,
+            path: "/",
+            same_site: SameSite::Lax,
+            secure: true,
+            http_only: true,
+            max_age: Some(max_age),
         }
     }
 

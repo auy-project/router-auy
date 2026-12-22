@@ -16,7 +16,7 @@ use crate::contract::{
     CachePlan, CookiePolicy, Csp, ETag, OperationId, OriginPolicy, RouteSpec, Visibility,
 };
 use crate::error::RouteError;
-use crate::policy::cookies::{validate_cookie, validate_set_cookie};
+use crate::policy::cookies::{validate_cookie_policies, validate_set_cookie};
 use crate::policy::origins::{ancestors, valid_nonce, validate_csp, validate_origins};
 
 type HeaderList = Box<[(HeaderName, HeaderValue)]>;
@@ -30,7 +30,7 @@ impl ResponsePolicy {
     }
 
     fn from_spec_inner<R: RouteSpec>() -> Result<Self, RouteError> {
-        validate_cookie(R::OP, R::COOKIE)?;
+        validate_cookie_policies(R::OP, R::COOKIE, R::COOKIES)?;
         validate_origins(R::OP, R::ORIGINS)?;
         validate_csp(R::OP, R::CSP)?;
         let vary = build_vary(R::OP, R::VARY)?;
@@ -63,6 +63,7 @@ impl ResponsePolicy {
             cache,
             vary,
             cookie: R::COOKIE,
+            extra_cookies: R::COOKIES,
             vary_value,
             content_type: R::CONTENT_TYPE,
             content_length: R::CONTENT_LENGTH,
@@ -100,10 +101,23 @@ impl ResponsePolicy {
         &self.vary
     }
 
-    /// Cookie de sessão.
+    /// Cookie de sessão principal (compatibilidade).
     #[must_use]
     pub const fn cookie(&self) -> CookiePolicy {
         self.cookie
+    }
+
+    /// Se a operação declara ao menos um cookie permitido.
+    #[must_use]
+    pub const fn has_cookies(&self) -> bool {
+        !self.cookie.is_none() || !self.extra_cookies.is_empty()
+    }
+
+    /// Todos os cookies permitidos: `COOKIE` (se presente) seguido de `COOKIES`.
+    pub fn allowed_cookies(&self) -> impl Iterator<Item = CookiePolicy> + '_ {
+        core::iter::once(self.cookie)
+            .filter(|cookie| !cookie.is_none())
+            .chain(self.extra_cookies.iter().copied())
     }
 
     /// Tipo de conteúdo declarado.
@@ -265,7 +279,9 @@ impl ResponsePolicy {
                 response.headers_mut().insert(name.clone(), value.clone());
             }
             if self.handler_cache {
-                if !status.is_success() && !status.is_redirection() {
+                // Erro ou redirect não herda cache do handler; `304` de
+                // revalidação é decisão da representação, não redirect.
+                if !status.is_success() && status != StatusCode::NOT_MODIFIED {
                     response
                         .headers_mut()
                         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -316,7 +332,7 @@ impl ResponsePolicy {
                         .insert(header::CONTENT_SECURITY_POLICY, value);
                 }
             }
-            validate_set_cookie(response.headers(), self.cookie, self.op)
+            validate_set_cookie(response.headers(), self.cookie, self.extra_cookies, self.op)
         })
     }
 

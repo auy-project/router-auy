@@ -14,8 +14,9 @@ let events = surface.agent_events(); // AgentEvent::ToolProposed por tool
 
 ## Regras da projeção
 
-- Uma operação entra quando a política é same-origin ou a origem está na allowlist; operação
-  autenticada, consequente ou sem origem válida não é exposta fora da política declarada.
+- Uma operação entra quando a política é same-origin (lista vazia) e `origin == canonical_origin`,
+  ou quando `origin` está na allowlist; `auth`/`effect` não criam lista paralela e a chamada
+  continua sujeita ao dispatch HTTP e às políticas da rota.
 - A ordem de `tools()`, `webmcp_forms()` e `agent_events()` é a ordem canônica do registry.
 - `path` com captura não vira formulário estático; formulário e tool usam os mesmos campos e
   parâmetros declarados em `RouteSpec`/`PathParams`.

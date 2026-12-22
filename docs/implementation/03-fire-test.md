@@ -5,14 +5,17 @@ HTTP que o router deve possuir. A integração vale quando o mesmo comportamento
 do `router-auy`, com os achados de `04` §2.6 fechados e sem regressão.
 
 > Gates de golden/CLI e benchmark: `not_run` (dono `auy-router`); próximo comando `./tools/verify.sh --strict`.
+>
+> **Documento histórico da era 0.1/0.2.** A árvore atual é `0.4.0`; a superfície vigente e o
+> contrato estão em [`../../MODULE.md`](../../MODULE.md) e [`../../USAGE.md`](../../USAGE.md).
 
-## Estado atual
+## Estado registrado na época (histórico)
 
 - O servidor do `fire-test` roda sobre `Routes::new(state)` e `App::serve`; `App` também é
   `Service<Request>` para testes em processo. `App::serve` fornece
   `ConnectInfo<SocketAddr>`; o `fire-test` ainda não declara proxies confiáveis.
-- Busca, formulário e echo usam `Ctx<R>`; `route!` cobre método, efeito, corpo e saída; `params!`
-  gera os paths estáticos.
+- Busca, formulário e echo usam `Ctx<R>`; na época, `route!` cobria método, efeito, corpo e saída e
+  `params!` gerava os paths estáticos (esses atalhos foram removidos na superfície v2).
 - `fire-test/tools/caddy/check.sh` sobe Caddy em Docker (rede do host, `:26680` pass-through e
   `:26681` com `encode zstd gzip`) e verifica corpo, `ETag`/`304`, `HEAD`, `Range`, gzip, zstd,
   `Vary`, `404`/`405`, `nosniff` e CSP.

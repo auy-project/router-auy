@@ -3,19 +3,19 @@
 use router_auy::prelude::*;
 
 #[route(GET, "/busca", "site.search", handler = search, auth = public)]
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Search;
 
 async fn search(_: Ctx<Search>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 #[route(POST, "/lab", "lab.form", handler = form, auth = public, effect = mutating)]
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Form;
 
 async fn form(_: Ctx<Form>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 fn main() {

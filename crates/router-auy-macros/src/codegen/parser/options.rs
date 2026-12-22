@@ -6,7 +6,7 @@ use syn::{Expr, LitBool, LitInt, LitStr, Path, Type};
 pub(crate) const ROUTE_OPTIONS: &str = "handler = path, middleware = [path, ...], auth = public|authenticated, \
      effect = read_only|mutating|consequential, cache = private|no_store|public(seconds, \"version\"), \
      last_modified = seconds, handler_cache = bool, head_static = bool, content_type = \"type\", \
-     vary = [\"header\", ...], cookie = session(\"name\"), form_method = ignore|put|put_patch|put_patch_delete, \
+     vary = [\"header\", ...], cookie = session(\"name\"), cookies = [session(\"name\"), transient(\"name\", seconds)], form_method = ignore|put|put_patch|put_patch_delete, \
      preload = [\"path\", ...], indexable = bool, origins = [\"https://...\", ...], \
      cors_credentials = bool, cors_expose = [\"header\", ...], \
      cors_allow_headers = [\"header\", ...], csp = strict|same_origin|inline|CAMINHO, \
@@ -61,6 +61,11 @@ pub(crate) enum CspOption {
     Static,
     Inline,
     Custom(Box<Expr>),
+}
+
+pub(crate) enum CookieOption {
+    Session(LitStr),
+    Transient(LitStr, u64),
 }
 
 pub(crate) enum CsrfOption {
@@ -130,6 +135,7 @@ pub(crate) struct RouteArgs {
     pub(crate) content_type: Option<LitStr>,
     pub(crate) vary: Option<Vec<LitStr>>,
     pub(crate) cookie: Option<LitStr>,
+    pub(crate) cookies: Option<Vec<CookieOption>>,
     pub(crate) form_method: Option<FormMethodOption>,
     pub(crate) csp: Option<CspOption>,
     pub(crate) preload: Option<Vec<LitStr>>,

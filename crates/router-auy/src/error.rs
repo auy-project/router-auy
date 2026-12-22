@@ -74,6 +74,15 @@ pub enum RouteError {
     /// Decisão de autenticação sem permissão para a ação.
     #[error("proibido")]
     Forbidden,
+    /// Credencial válida, mas a ação exige segundo fator/step-up.
+    #[error("step-up de autenticação necessário")]
+    StepUpRequired,
+    /// Credencial válida, mas falta inscrição de fator exigido.
+    #[error("inscrição de fator necessária")]
+    EnrollmentRequired,
+    /// Credencial válida, mas a ação exige revisão humana/antifraude.
+    #[error("revisão de autenticação necessária")]
+    ReviewRequired,
     /// Request malformado ou fora do contrato.
     #[error("requisição inválida: {reason}")]
     InvalidRequest {
@@ -149,6 +158,9 @@ impl RouteError {
             Self::CsrfInvalid => "csrf.invalid",
             Self::Unauthenticated => "auth.unauthenticated",
             Self::Forbidden => "auth.forbidden",
+            Self::StepUpRequired => "auth.step_up_required",
+            Self::EnrollmentRequired => "auth.enrollment_required",
+            Self::ReviewRequired => "auth.review_required",
             Self::InvalidRequest { .. } => "route.invalid_request",
             Self::BodyTooLarge => "route.body_too_large",
             Self::UnsupportedMediaType => "route.unsupported_media_type",
@@ -168,7 +180,12 @@ impl RouteError {
             Self::InvalidParams { .. } | Self::InvalidRequest { .. } => StatusCode::BAD_REQUEST,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
             Self::BodyTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::OriginDenied | Self::CsrfInvalid | Self::Forbidden => StatusCode::FORBIDDEN,
+            Self::OriginDenied
+            | Self::CsrfInvalid
+            | Self::Forbidden
+            | Self::StepUpRequired
+            | Self::EnrollmentRequired
+            | Self::ReviewRequired => StatusCode::FORBIDDEN,
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::PreconditionFailed => StatusCode::PRECONDITION_FAILED,
             Self::TooEarly => StatusCode::TOO_EARLY,
@@ -214,6 +231,15 @@ impl RouteError {
             }
             Self::CsrfInvalid => Some(Cow::Borrowed("Reenvie o formulário com o token da sessão.")),
             Self::Unauthenticated => Some(Cow::Borrowed("Autentique-se antes de repetir.")),
+            Self::StepUpRequired => Some(Cow::Borrowed(
+                "Conclua o segundo fator exigido antes de repetir a ação.",
+            )),
+            Self::EnrollmentRequired => Some(Cow::Borrowed(
+                "Inscreva um fator aceito pela política antes de repetir a ação.",
+            )),
+            Self::ReviewRequired => Some(Cow::Borrowed(
+                "A ação exige revisão humana antes de ser executada.",
+            )),
             Self::OriginDenied => Some(Cow::Borrowed("Use uma origem declarada no manifesto.")),
             Self::UnsafeManifest { .. } => Some(Cow::Borrowed(
                 "Corrija o manifesto no boot e rode ./tools/verify.sh.",
@@ -336,6 +362,9 @@ mod tests {
             RouteError::CsrfInvalid,
             RouteError::Unauthenticated,
             RouteError::Forbidden,
+            RouteError::StepUpRequired,
+            RouteError::EnrollmentRequired,
+            RouteError::ReviewRequired,
             RouteError::InvalidRequest { reason: "x" },
             RouteError::BodyTooLarge,
             RouteError::UnsupportedMediaType,
@@ -364,7 +393,7 @@ mod tests {
             assert!(Code::try_new(code).is_ok(), "código inválido: {code}");
             codes.insert(code);
         }
-        assert_eq!(codes.len(), 14);
+        assert_eq!(codes.len(), 17);
     }
 
     #[test]

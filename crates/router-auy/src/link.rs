@@ -8,7 +8,7 @@ use crate::error::RouteError;
 
 /// URI reversa da operação.
 ///
-/// Percent-encoding vem do `TypedPath`; nenhuma interpolação manual é aceita.
+/// A URI reversa vem de `PathParams::to_uri`; nenhuma interpolação manual é aceita.
 /// O resultado é validado: só caminho absoluto interno, nunca URL absoluta,
 /// `javascript:`, `data:` ou travessia.
 ///

@@ -7,74 +7,29 @@ summary: Projeta operações em rotas tipadas, links internos validados e header
 adoption: critical
 waivers: []
 public:
-  contracts:
-    - BodyDecoder
-    - BodyFuture
-    - RequestBody
-    - RouteRegistry
-    - RouteEntry
-    - ResponsePolicy
-    - Body
-    - BodyStream
-    - Request
-    - Response
-    - empty
-    - text
-    - html
-    - RouteError
-    - ErrorEnvelope
-    - OperationId
-    - CsrfRoute
-    - ReferrerPolicy
-    - CrossOriginResourcePolicy
-    - SecurityHeaders
-    - PathParams
-    - ETag
-    - Asset
-    - AssetVersion
-    - DetectedType
-    - Untrusted
-    - serve_untrusted_stream
-    - untrusted_file
-    - AssetKey
-    - AssetSource
-    - Csp
-    - CachePlan
-    - OriginPolicy
-    - CookiePolicy
-    - Conditional
-    - ByteRange
-    - RangeDecision
-    - Authorizer
-    - CsrfConfig
-    - RateLimiter
-    - NonceSource
-    - ConfirmationLedger
-    - EffectRequest
-    - EffectDecision
-    - CspNonce
-    - Surface
-    - Routes
-    - App
-    - Ctx
-    - RouteResult
-    - MethodProperties
-    - FormMethod
-    - route
-    - middleware
-    - app
-    - scope
-    - Redirect
-    - RedirectKind
-    - Teapot
-    - SpecialFile
-    - SpecialPath
-    - SpecialSource
-    - OperationsFile
-    - CompiledSpecial
-    - BytesBody
-    - EmptyBody
-    - SERVICE_WORKER_PATH
+  contracts: [
+    BodyDecoder, BodyFuture, RequestBody, RouteRegistry, RouteEntry, ResponsePolicy,
+    Body, BodyStream, Request, Response, empty, text, html, RouteError, ErrorEnvelope,
+    OperationId, CsrfRoute, ReferrerPolicy, CrossOriginResourcePolicy, SecurityHeaders,
+    PathParams, ETag, Asset, AssetVersion, DetectedType, Untrusted, serve_untrusted_stream,
+    untrusted_file, AssetKey, AssetSource, Csp, CachePlan, OriginPolicy, CookiePolicy,
+    Conditional, ByteRange, RangeDecision, Authorizer, AuthorizerFuture, AuthContext,
+    AuthMechanism, Authorization, Grant, CsrfConfig, RateLimiter, NonceSource,
+    ConfirmationLedger, ConfirmationFuture, EffectRequest, EffectDecision, CspNonce,
+    Surface, Routes, App, Ctx, RouteResult, MethodProperties, FormMethod, route,
+    middleware, app, scope, Redirect, RedirectKind, Teapot, SpecialFile, SpecialPath,
+    SpecialSource, OperationsFile, CompiledSpecial, BytesBody, EmptyBody, SERVICE_WORKER_PATH,
+    Deserialize, decode_path, ASSET_CACHE, versioned_cache, IpPolicy, IpPolicySet,
+    TrustedProxies, client_ip, RateKey, RateLimitPolicy, Visibility, media_type, SameSite,
+    AuthRequirement, Budget, EffectClass, Project, RouteSpec, link, ToolDescriptor,
+    WebMcpForm, AgentEvent, RangeSpec, apply_range, evaluate_conditional,
+    evaluate_conditional_representation, evaluate_range, parse_range,
+    unsatisfiable_content_range, cookie_value, validate_response_cookie, SecurityValues,
+    cache_control, origin_allowed, canonical, SPECIAL_CACHE, SPECIAL_OPERATION, compile,
+    BODY, Disposition, serve_untrusted, ClientIp, ErasedMiddleware, RouteMeta, TypedRoute,
+    route_meta_conflict, route_op_conflict, Field, MultipartError, MultipartStream,
+    MultipartFuture, FromMultipart, TextFields, decode, field_error
+  ]
   events: []
 data:
   tables: []
@@ -106,10 +61,10 @@ invariants:
     oracle: derived
     counterexample: "Handler escreve Referrer-Policy unsafe-url/CORP same-origin e a resposta mantém o valor; erro da rota perde no-referrer."
   - id: route.cookie.declared
-    rule: "Set-Cookie só existe para o cookie declarado na política, com __Host-, Secure, HttpOnly, Path=/ e SameSite; sem política, nenhum cookie."
-    test: set_cookie_without_policy_is_rejected
+    rule: "Set-Cookie só existe para cookie declarado em COOKIE/COOKIES, com __Host-, Secure, HttpOnly, Path=/ e SameSite; nome duplicado falha no boot; cookie transitório exige Max-Age dentro do prazo; Max-Age=0 permite deleção."
+    test: set_cookie_without_policy_is_rejected, multiple_and_transient_cookies_are_validated_and_deletion_is_allowed, transient_cookie_beyond_declared_prazo_is_rejected, duplicate_cookie_declarations_are_rejected_at_boot
     oracle: derived
-    counterexample: "Set-Cookie: sid=...; Path=/ sem __Host-/Secure, ou cookie theme não declarado na política."
+    counterexample: "Set-Cookie: sid=...; Path=/ sem __Host-/Secure, cookie theme fora da política, Max-Age acima do declarado ou dois cookies com o mesmo nome no manifesto."
   - id: route.authority.before_effect
     rule: "Origem, CSRF, IP e orçamento são checados antes do handler; autorização é por requisição, não por ordem de middleware."
     test: cross_origin_is_rejected_before_effect
@@ -149,6 +104,31 @@ invariants:
     test: pending_effect_stops_before_the_handler
     oracle: derived
     counterexample: "POST com decisão Pending, ou sem ledger, chega ao handler e dispara o efeito."
+  - id: route.effect.granted
+    rule: "EffectRequest carrega EffectClass, headers e Grant verificado; ConfirmationLedger decide de forma assíncrona (decide_async) sem esconder o vínculo com o ator."
+    test: async_effect_ledger_receives_effect_and_verified_grant
+    oracle: derived
+    counterexample: "Ledger recebe só operação/path e libera confirmação de outro sujeito, ou decide síncrono bloqueando o executor."
+  - id: route.auth.async_grant
+    rule: "Authorizer::decide é assíncrono e devolve Authorization com AuthMechanism; o adaptador sela Grant com contexto opaco para Ctx::authorization/authorization_context; Bearer verificado dispensa CSRF sem cookie."
+    test: async_bearer_grant_skips_csrf_and_reaches_handler_with_context
+    oracle: derived
+    counterexample: "Authorization: Bearer forjado no header dispensa CSRF, ou decide() não entrega o contexto ao handler."
+  - id: route.csrf.mechanism
+    rule: "`Sec-Fetch-Site: cross-site` e CSRF decidem pelo `AuthMechanism` verificado: `Session` e rotas públicas com cookie continuam exigindo; `Bearer`/`Capability` só dispensam quando o `Grant` vem do `Authorizer` ou a rota declara capability; `Origin` fora da allowlist continua negado."
+    test: cross_site_session_is_denied_after_authorization, cross_site_bearer_grant_skips_fetch_site_and_csrf, cross_site_capability_route_skips_fetch_site_and_csrf
+    oracle: derived
+    counterexample: "`Authorization: Bearer` forjado, ou POST público cross-site sem Origin/CSRF header, atravessa o gate; sessão cross-site escapa do `Sec-Fetch-Site`."
+  - id: route.auth.step_up
+    rule: "StepUp/Enrollment/Review do authorizer viram 403 com code auth.step_up_required/auth.enrollment_required/auth.review_required e nunca executam o handler."
+    test: step_up_decision_has_stable_error_code_and_never_reaches_handler
+    oracle: derived
+    counterexample: "Decisão StepUp vira 401 genérico, auth.forbidden e executa o efeito, ou some no envelope."
+  - id: route.csrf.form_token
+    rule: "CSRF aceita o header configurado ou campo de formulário configurável (default _csrf) em urlencoded/multipart, byte a byte em tempo constante, sem consumir o corpo do handler."
+    test: csrf_accepts_urlencoded_and_multipart_form_token, csrf_rejects_form_without_token
+    oracle: derived
+    counterexample: "Formulário SSR válido é recusado por não mandar header, ou token no corpo é aceito sem casar cookie/sessão."
   - id: route.spec.cross_fields
     rule: "Combinação insegura falha no boot: método seguro com efeito mutante, resposta pública sem prazo nem Last-Modified, cache imutável sem max-age e HEAD estático sem validador."
     test: public_cache_requires_freshness
@@ -290,7 +270,7 @@ invariants:
     oracle: derived
     counterexample: "Decoder customizado é ignorado ou altera a decodificação padrão das outras rotas."
   - id: route.body.stream
-    rule: "Ctx::body_stream expõe frames sem bufferizar; cada frame conta contra BUDGET.body_bytes e o excesso devolve BodyTooLarge/413, encerrando o stream."
+    rule: "Ctx::body_stream expõe frames sem bufferizar; os bytes dos frames descontam do total BUDGET.body_bytes e o excesso devolve BodyTooLarge/413, encerrando o stream."
     test: body_stream_yields_frames, body_stream_enforces_route_budget
     oracle: derived
     counterexample: "Stream exige mount_raw, carrega o corpo inteiro em memória antes do handler ou aceita frame acima de body_bytes."
@@ -360,18 +340,18 @@ invariants:
     oracle: derived
     counterexample: "Origin com bytes inválidos passa pelo gate e chega ao handler."
   - id: route.bearer.verified_only
-    rule: "Sintaxe Authorization: Bearer não dispensa CSRF; só evidência verificada pelo authorizer muda a exigência."
-    test: bearer_header_is_not_authority_evidence
+    rule: "Sintaxe Authorization: Bearer não dispensa CSRF; só Authorization::bearer devolvido pelo Authorizer vira Grant verificado e muda a exigência."
+    test: bearer_header_is_not_authority_evidence, async_bearer_grant_skips_csrf_and_reaches_handler_with_context
     oracle: derived
-    counterexample: "Header bearer forjado em mutação autenticada executa o efeito sem CSRF."
+    counterexample: "Header bearer forjado em mutação autenticada executa o efeito sem CSRF, ou o Grant verificado não carrega o mecanismo."
   - id: route.middleware.budgeted
     rule: "Middleware roda sob o permit e o timeout da rota, depois de autoridade e do atalho 304."
     test: middleware_runs_under_the_declared_timeout
     oracle: derived
     counterexample: "Middleware pendurado ignora TIMEOUT e não ocupa max_concurrent."
   - id: route.cache.vary_aware
-    rule: "Validador de cache inclui Vary e os valores atuais desses headers; HANDLER_CACHE emite Vary e força Cache-Control: no-store em erro/redirect."
-    test: validator_covers_declared_vary_values_in_stable_order, handler_cache_keeps_vary
+    rule: "Validador de cache inclui Vary e os valores atuais desses headers; HANDLER_CACHE emite Vary e força Cache-Control: no-store em erro/redirect (preservando 304 de revalidação)."
+    test: validator_covers_declared_vary_values_in_stable_order, handler_cache_keeps_vary, handler_cache_forces_no_store_on_error_and_redirect
     oracle: derived
     counterexample: "If-None-Match da variante A devolve 304 para a variante B; erro com HANDLER_CACHE herda cache público."
   - id: route.asset.document_response
@@ -440,61 +420,35 @@ invariants:
 
 # Roteamento seguro e tipado
 
-Adaptador verificável do contrato AIOA sobre `axum`/`matchit`: operação nomeada e fechada,
-validação antes do efeito, autoridade por requisição e projeções derivadas do mesmo registro.
-O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapter`.
+Adaptador verificável do contrato AIOA sobre `axum`/`matchit`: operação nomeada e fechada, validação antes do efeito, autoridade por requisição e projeções derivadas do mesmo registro. O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapter`.
 
 ## Superfície
 
-- **Entrada:** `#[app]` decora uma função construtora; `scope! { state, with, routes }` monta o registry e `#[app]` chama `finish() -> Result<App, RouteError>`.
-- **Contexto:** `Ctx<R>` é o extractor tipado, sempre o único argumento do handler gerado por `#[route]`; lê o estado do app por `ctx.state::<S>()`, headers por `ctx.header("name")` e corpo em stream por `ctx.body_stream()` (`BodyStream`, com `.next().await`).
-- **Entrega:** `App` implementa `Service<Request>`; `Response<Body>` é a resposta canônica e `response::{empty, text, html}` constroem `200 OK` sem resposta própria nem `IntoResponse` paralelo; `App::serve` é conveniência sobre ele. `mount`/`mount_raw` são costuras `doc(hidden)` para a macro e testes, não superfície.
-- **Headers do consumidor:** `Routes::with_response_headers([...])` antes de `mount` fornece defaults validados no boot; o handler continua livre para devolver `Response` com seus headers, e com `HANDLER_CACHE` os headers de representação são dele.
-- **Documentos selados:** com `HANDLER_CACHE`, `Asset::document_response(ctx.method(), ctx.headers())` produz `200`/`304`/`412`, `HEAD` sem corpo e os headers de representação; assets montados só saem com cache imutável quando a URL traz o `AssetVersion` exato gerado por `Asset::versioned_url()`, e URL divergente é `404`.
-- `#[route]` exige METHOD, infere o handler do último segmento de OP e resolve defaults fechados; `scope!` prova duplicidade em const antes do boot. `with:` configura o builder antes de qualquer mount.
+- **Entrada/contexto:** `#[app]` decora uma função construtora; `scope! { state, with, routes }` monta o registry e `#[app]` chama `finish() -> Result<App, RouteError>`; `Ctx<R>` é o extractor tipado, sempre o único argumento do handler gerado por `#[route]`, e lê o estado por `ctx.state::<S>()`, headers por `ctx.header("name")` e corpo em stream por `ctx.body_stream()` (`BodyStream`, com `.next().await`).
+- **Entrega/headers/documentos:** `App` implementa `Service<Request>` (`App::serve` é conveniência); `Response<Body>` é a resposta canônica e `response::{empty, text, html}` constroem `200 OK` sem resposta própria nem `IntoResponse` paralelo; `mount`/`mount_raw` são costuras `doc(hidden)` para a macro e testes; `Routes::with_response_headers([...])` antes de `mount` fornece defaults validados no boot (handler livre para devolver `Response` e, com `HANDLER_CACHE`, dono dos headers de representação); com `HANDLER_CACHE`, `Asset::document_response(ctx.method(), ctx.headers())` produz `200`/`304`/`412`, `HEAD` sem corpo e os headers de representação, e assets montados só saem com cache imutável quando a URL traz o `AssetVersion` exato gerado por `Asset::versioned_url()`, com URL divergente `404`; `#[route]` exige METHOD, infere o handler do último segmento de OP e resolve defaults fechados, `scope!` prova duplicidade em const antes do boot e `with:` configura o builder antes de qualquer mount.
 
 ## Estado
 
-- Enforced: registry fechado, origem/CSRF/IP antes do handler, `Set-Cookie` declarado, validador por URL, `HEAD` equivalente, orçamento de eventos e concorrência até o fim do corpo, CSP tipada com nonce entregue ao handler, `link` validado, efeito consequente só com ledger de confirmação, `OPTIONS`/`Allow` automáticos, redirects tipados, `Retry-After` e `WWW-Authenticate` declarados, `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in.
-- Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params`. `axum::Handler` não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta.
-- Sem `index.json`, golden/sidecar ou `ctx` do CLI AIOA (`auy gen` ausente): derivados não são editados à mão; `commands.context` é `./tools/verify.sh --json` (catálogo de gates, não `ctx --brief`), e as oito perguntas/orçamento seguem `not_run` (dono `auy-router`).
+- Enforced: registry fechado, origem/CSRF/IP antes do handler, `Set-Cookie` declarado, validador por URL, `HEAD` equivalente, orçamento de eventos e concorrência até o fim do corpo, CSP tipada com nonce entregue ao handler, `link` validado, efeito consequente só com ledger de confirmação, `OPTIONS`/`Allow` automáticos, redirects tipados, `Retry-After` e `WWW-Authenticate` declarados, `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in. Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params` — `axum::Handler` não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta. Sem `index.json`, golden/sidecar ou `ctx` do CLI AIOA (`auy gen` ausente): derivados não são editados à mão; `commands.context` é `./tools/verify.sh --json` (catálogo de gates, não `ctx --brief`), e as oito perguntas/orçamento seguem `not_run` (dono `auy-router`).
 
 ## Estado de publicação
 
-- `0.1.0` é base histórica não publicada; `0.2.0` e `0.2.1` foram publicadas no crates.io em 2026-12-21 (superfície v2 e consumo sem `axum`).
-- `0.3.0` prepara storage/capabilities (ADR 0017), CORS allowlist, `CsrfRoute::Capability`, stream budget e helpers HTTP; tag `v0.3.0` e upload pendentes nesta sessão.
-- Grafo folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`; o companion precisa estar no registry antes da superfície, então `pkg.check`/`pkg.dry_run` ficam `not_run` até publicar `router-auy-macros 0.3.0`; procedimento em [`docs/ops/README.md`](docs/ops/README.md).
-- Evidência do medido e do não medido em [`docs/evidence/README.md`](docs/evidence/README.md).
+- `0.1.0` é base histórica não publicada; `0.2.0` e `0.2.1` foram publicadas no crates.io em 2026-12-21 (superfície v2 e consumo sem `axum`); `0.3.0` foi publicada em 2026-12-22 (storage/capabilities e CORS allowlist); `0.4.0` é esta árvore (tag `v0.4.0`, upload pelo job de tag do CI) e adiciona autorização assíncrona com grant contextual, CSRF de formulário e cookies de auth. Grafo folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`; o companion `router-auy-macros 0.4.0` precisa estar no registry antes da superfície, então `pkg.check`/`pkg.dry_run` ficam `not_run` até publicar o companion; procedimento em [`docs/ops/README.md`](docs/ops/README.md). Evidência do medido e do não medido em [`docs/evidence/README.md`](docs/evidence/README.md).
 
 ## Contratos: origem e posse
-
-- `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido); `CacheClass` continua nomeado no crate de origem.
-- `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto (não é superfície pública); `diagnostic::Code::try_new` valida códigos só no teste de `error.rs` e também não é reexportado.
-- Próprios do router: `RouteSpec`, `RouteRegistry`, `RouteEntry`, `OperationId`, `PathParams`, `sealed::Sealed`, `Routes`, `App`, `Ctx`, `RouteResult`, `ResponsePolicy`, `CookiePolicy`, `Csp`, `CachePlan`, `ETag`, `Authorizer`, `CsrfConfig`, `RateLimiter`, `NonceSource`, `ConfirmationLedger`, `EffectRequest`/`EffectDecision`, `Asset`/`AssetKey`/`AssetSource`/`AssetVersion`, `Redirect`, `Teapot` e `SpecialFile`. Justificativa: são decisão de rota, autoridade por requisição e projeção `axum`, que não existem em `commons_auy`; só a política de cache reutilizável (`Visibility`/`CacheClass`) foi absorvida.
+- `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido); `CacheClass` continua nomeado no crate de origem; `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto (não é superfície pública) e `diagnostic::Code::try_new` valida códigos só no teste de `error.rs` e também não é reexportado. Próprios do router: `RouteSpec`, `RouteRegistry`, `RouteEntry`, `OperationId`, `PathParams`, `sealed::Sealed`, `Routes`, `App`, `Ctx`, `RouteResult`, `ResponsePolicy`, `CookiePolicy`, `Csp`, `CachePlan`, `ETag`, `Authorizer`, `CsrfConfig`, `RateLimiter`, `NonceSource`, `ConfirmationLedger`, `EffectRequest`/`EffectDecision`, `Asset`/`AssetKey`/`AssetSource`/`AssetVersion`, `Redirect`, `Teapot` e `SpecialFile` — são decisão de rota, autoridade por requisição e projeção `axum`, que não existem em `commons_auy`; só a política de cache reutilizável (`Visibility`/`CacheClass`) foi absorvida.
 
 ## Telemetria
-
 `route.obs.function_timing` exige span DEBUG com `elapsed_ns` da costura `commons_auy::telemetry`, sem capturar argumentos de request. Os gates `obs.instrument.coverage`, `skip_all`, `targets` e `elapsed_ns` passam com os testes em `tests/observability.rs`, `tests/telemetry_timing.rs` e `tests/telemetry_zero_cost.rs`; a cobertura por função permanece `not_measured`.
 
 ## Gates ausentes e pendências
-
-- `./tools/verify.sh` (sem `--strict`) é o gate local disponível: falhas acumuladas e `not_run` com dono e `required_at`. `--strict` promove esses `not_run` a falha e hoje encerra `false` por desenho; não é usado como selo de pronto.
-- `size.file_length` é gate executável: `tools/check-file-length.sh` falha qualquer arquivo editável acima de 500 linhas, inclusive testes, exemplos e documentação; gerados e lockfiles ficam de fora. Decisão em [ADR 0012](docs/adr/0012-limite-de-500-linhas-por-arquivo.md).
-- `csp = inline` (`Csp::INLINE`) e cache com hash canônico (`CachePlan::asset`/`ASSET_CACHE`, teto 86400 s sem hash; macro recusa prazo maior) seguem ADR 0013/0014 e `docs/17`.
-- Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; `multipart` é companion opcional. `BUDGET.body_bytes` (default 1 MB) é aplicado por `DefaultBodyLimit::max` antes da extração e cobrado por frame no `BodyStream`; excesso é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md); cobertura em `body_stream_yields_frames`, `body_stream_enforces_route_budget`, `body_decoder_is_used` e testes multipart de budget.
-- Gate de módulo/golden/CLI e `OperationId` local: `not_run` (dono `auy-router`; CLI AIOA ausente; `OperationId` precisa de ADR e construtor `const` em `commons_auy::operation` antes de reexport).
-- **0.2.0** resolveu atalhos de macro com autoridade implícita ([ADR 0004](docs/adr/0004-superficie-v2-atributos.md)); `axum-adapter` é feature opcional: `--no-default-features` remove macros, adaptador, `Ctx` e `serve` (validar com `cargo check -p router-auy --no-default-features`).
+- `./tools/verify.sh` (sem `--strict`) é o gate local disponível: falhas acumuladas e `not_run` com dono e `required_at`. `--strict` promove esses `not_run` a falha e hoje encerra `false` por desenho; não é usado como selo de pronto. `size.file_length` é gate executável: `tools/check-file-length.sh` falha qualquer arquivo editável acima de 500 linhas, inclusive testes, exemplos e documentação; gerados e lockfiles ficam de fora. `doc.structure` também recusa `README.md` acima de 60 linhas. Decisão em [ADR 0012](docs/adr/0012-limite-de-500-linhas-por-arquivo.md).
+- `csp = inline` (`Csp::INLINE`) e cache com hash canônico (`CachePlan::asset`/`ASSET_CACHE`, teto 86400 s sem hash; macro recusa prazo maior) seguem ADR 0013/0014 e `docs/17`. Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; `multipart` é companion opcional; `BUDGET.body_bytes` (default 1 MB) é aplicado por `DefaultBodyLimit::max` antes da extração e descontado acumuladamente dos frames no `BodyStream`; excesso é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md); cobertura em `body_stream_yields_frames`, `body_stream_enforces_route_budget`, `body_decoder_is_used` e testes multipart de budget.
+- Gate de módulo/golden/CLI e `OperationId` local: `not_run` (dono `auy-router`; CLI AIOA ausente; `OperationId` precisa de ADR e construtor `const` em `commons_auy::operation` antes de reexport). **0.2.0** resolveu atalhos de macro com autoridade implícita ([ADR 0004](docs/adr/0004-superficie-v2-atributos.md)); `axum-adapter` é feature opcional: `--no-default-features` remove macros, adaptador, `Ctx` e `serve` (validar com `cargo check -p router-auy --no-default-features`).
 
 ## Como mudar
-- Nova operação: `#[route]` com newtype de parâmetros e política declarada; handler com `Ctx<R>`; link gerado pelo tipo.
-- Nova propriedade de método: `MethodProperties` é a única fonte; nunca repetir `matches!`.
-- Novo arquivo especial: variante de `SpecialPath` com `MediaType` fixo; bytes do build, nunca disco.
-- Novo redirecionamento: `RedirectKind`, com `Location` sempre de `RouteSpec`/`PathParams`.
-- Novo header: política canônica no adaptador, ADR com população afetada e teste de ordem/golden; header operacional via `with_response_headers`, baseline protegido e handler prevalece.
-- Nova regra de cache: `public.cache` no manifesto do módulo consumidor; o router gera `AssetVersion` para assets e deriva `ETag`/`Vary` para respostas, sem inventar validador para resposta privada.
+- Nova operação: `#[route]` com newtype de parâmetros e política declarada; handler com `Ctx<R>`; link gerado pelo tipo. Nova propriedade de método: `MethodProperties` é a única fonte; nunca repetir `matches!`. Novo arquivo especial: variante de `SpecialPath` com `MediaType` fixo; bytes do build, nunca disco. Novo redirecionamento: `RedirectKind`, com `Location` sempre de `RouteSpec`/`PathParams`.
+- Novo header: política canônica no adaptador, ADR com população afetada e teste de ordem/golden; header operacional via `with_response_headers`, baseline protegido e handler prevalece. Nova regra de cache: `public.cache` no manifesto do módulo consumidor; o router gera `AssetVersion` para assets e deriva `ETag`/`Vary` para respostas, sem inventar validador para resposta privada.
 
 ## Não fazer
-- Não criar DSL de path, roteador próprio, `Response` própria ou `IntoResponse` paralelo.
-- Não usar autorização global por ordem de registro; autoridade é por requisição.
-- Não aceitar parâmetro como destino, URL livre, `javascript:`/`data:` ou cookie escolhido pelo request.
-- Não esconder endpoint: toda operação registrada é chamável e passa por política declarada.
+- Não criar DSL de path, roteador próprio, `Response` própria ou `IntoResponse` paralelo; não usar autorização global por ordem de registro (autoridade é por requisição); não aceitar parâmetro como destino, URL livre, `javascript:`/`data:` ou cookie escolhido pelo request; não esconder endpoint — toda operação registrada é chamável e passa por política declarada.

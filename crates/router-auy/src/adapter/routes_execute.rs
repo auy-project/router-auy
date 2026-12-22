@@ -57,7 +57,7 @@ impl<S> Routes<S> {
                     reason: "resposta HTML sem fonte de nonce",
                 });
             }
-            let session_ride = !entry.policy().cookie().is_none()
+            let session_ride = entry.policy().has_cookies()
                 || (entry.auth() == AuthRequirement::Authenticated
                     && !MethodProperties::of(entry.method()).safe);
             if session_ride && !entry.csrf().skips_csrf() && self.csrf.is_none() {

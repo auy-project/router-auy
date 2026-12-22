@@ -59,6 +59,11 @@ pub trait RouteSpec: sealed::Sealed + Sized {
     const VARY: &'static [&'static str] = &[];
     /// Cookie de sessão.
     const COOKIE: CookiePolicy = CookiePolicy::NONE;
+    /// Cookies adicionais declarados (CSRF, estado OAuth/PKCE, etc.).
+    ///
+    /// A política fiscaliza todo `Set-Cookie` contra a união de `COOKIE` e
+    /// `COOKIES`; nomes duplicados são recusados no boot.
+    const COOKIES: &'static [CookiePolicy] = &[];
     /// Tipo de conteúdo da resposta.
     const CONTENT_TYPE: &'static str = "application/json";
     /// Tamanho declarado da representação, quando conhecido.

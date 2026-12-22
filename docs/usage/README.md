@@ -16,10 +16,10 @@ e o rustdoc.
 
 ## Decisões e operação
 
-- [`../adr/`](../adr/) — decisões 0001 a 0017; 0004 a 0007 cobrem a superfície `0.2.0`, 0014 o
+- [`../adr/`](../adr/) — decisões 0001 a 0018; 0004 a 0007 cobrem a superfície `0.2.0`, 0014 o
   cache de assets versionado, 0015 o corpo em stream com decoder extensível, 0016 a superfície de
-  consumo sem `axum` e 0017 a superfície de storage/capabilities, CORS allowlist e `BodyStream`
-  com orçamento de bytes.
+  consumo sem `axum`, 0017 a superfície de storage/capabilities, CORS allowlist e `BodyStream`
+  com orçamento de bytes e 0018 autorização assíncrona, grant contextual e cookies de auth.
 - [`../ops/README.md`](../ops/README.md) — empacotamento, tag, publicação e owners.
 - [`../evidence/README.md`](../evidence/README.md) — o que foi medido e o que ficou `not_run`.
 - [`../README.md`](../README.md) — mapa geral da documentação.

@@ -7,11 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use axum::body::Body;
-use axum::extract::Request;
-use axum::http::StatusCode;
-use axum::http::header::ORIGIN;
-use axum::response::IntoResponse;
+use http_body_util::BodyExt as _;
 use router_auy::contract::{AuthRequirement, CachePlan, EffectClass, PathParams, RouteSpec};
 use router_auy::prelude::*;
 use tower::ServiceExt as _;
@@ -21,7 +17,7 @@ use tower::ServiceExt as _;
 struct Search;
 
 async fn search(_: Ctx<Search>) -> RouteResult {
-    Ok(axum::response::Response::new(Body::empty()))
+    Ok(response::empty())
 }
 
 #[tokio::test]
@@ -48,7 +44,7 @@ fn app() -> Result<App, RouteError> {
 struct Closed;
 
 async fn closed(_: Ctx<Closed>) -> RouteResult {
-    Ok(axum::response::Response::new(Body::empty()))
+    Ok(response::empty())
 }
 
 #[route(POST, "/mutate", "test.mutate", handler = mutate)]
@@ -56,7 +52,7 @@ async fn closed(_: Ctx<Closed>) -> RouteResult {
 struct Mutate;
 
 async fn mutate(_: Ctx<Mutate>) -> RouteResult {
-    Ok(axum::response::Response::new(Body::empty()))
+    Ok(response::empty())
 }
 
 #[test]
@@ -77,7 +73,7 @@ struct Comment {
 }
 
 async fn show(_: Ctx<Comment>) -> RouteResult {
-    Ok(axum::response::Response::new(Body::empty()))
+    Ok(response::empty())
 }
 #[test]
 fn colon_capture_becomes_matchit_path() {
@@ -95,7 +91,7 @@ struct Repeat;
 
 async fn repeat(ctx: Ctx<Repeat>) -> RouteResult {
     let tags = ctx.queries::<String>("tags")?;
-    Ok(format!("{tags:?}").into_response())
+    Ok(response::text(format!("{tags:?}")))
 }
 
 #[tokio::test]
@@ -113,9 +109,12 @@ async fn queries_keep_repeated_values() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+    let body = response
+        .into_body()
+        .collect()
         .await
-        .expect("body");
+        .expect("body")
+        .to_bytes();
     assert_eq!(body.as_ref(), br#"["A", "B"]"#);
 }
 
@@ -139,7 +138,7 @@ struct Guarded;
 
 async fn guarded(_: Ctx<Guarded>) -> RouteResult {
     HANDLER_RAN.store(true, Ordering::SeqCst);
-    Ok(axum::response::Response::new(Body::empty()))
+    Ok(response::empty())
 }
 
 #[tokio::test]
@@ -158,7 +157,7 @@ async fn middleware_runs_after_authority_and_before_handler() {
         .oneshot(
             Request::builder()
                 .uri("/guarded")
-                .header(ORIGIN, "https://evil.example")
+                .header("origin", "https://evil.example")
                 .body(Body::empty())
                 .expect("request"),
         )

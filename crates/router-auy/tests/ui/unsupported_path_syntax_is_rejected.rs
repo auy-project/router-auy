@@ -1,11 +1,13 @@
 // invariant: route.path.syntax_closed
 // expected: macro recusa sintaxe que o matchit não pode representar
+use router_auy::prelude::*;
+
 #[router_auy::route(GET, "/a/:id?", "bad.path", handler = bad, auth = public)]
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Bad;
 
-async fn bad(_: router_auy::Ctx<Bad>) -> router_auy::RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+async fn bad(_: Ctx<Bad>) -> RouteResult {
+    Ok(response::empty())
 }
 
 fn main() {}

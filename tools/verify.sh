@@ -93,10 +93,11 @@ else
     not_run deps.unused v0.2 supply-chain 'cargo-machete não instalado neste ambiente'
 fi
 not_run api.snapshot v0.2 api 'cargo public-api ausente; sem baseline revisado'
+not_run surface.exports v0.2 api 'cargo public-api ausente; public.contracts reconciliado manualmente nesta revisão'
 not_run api.semver v0.2 api 'cargo-semver-checks ausente; sem baseline'
-not_run pkg.check v0.2 release 'router-auy-macros 0.3.0 ainda não publicado: publicar companion antes de router-auy'
-not_run pkg.dry_run v0.2 release 'depende de router-auy-macros 0.3.0 no registry; sem publicação não há ensaio de upload'
-not_run version.baseline v1.0 release 'baseline de release ainda não fechado para 0.3.0; 0.2.1 publicado'
+not_run pkg.check v0.2 release 'router-auy-macros 0.4.0 ainda não publicado: publicar companion antes de router-auy'
+not_run pkg.dry_run v0.2 release 'depende de router-auy-macros 0.4.0 no registry; sem publicação não há ensaio de upload'
+not_run version.baseline v1.0 release 'baseline de release ainda não fechado para 0.4.0; 0.3.0 publicado'
 not_run quality.sonar.token v0.2 quality 'SONAR_TOKEN ausente no ambiente'
 not_run quality.sonar v1.0 quality 'job de CI; exige servidor Sonar'
 not_run proof.verus v1.0 core 'crate não declarou Verus como prova extra'
@@ -183,7 +184,16 @@ check_manifest_identity() {
 }
 
 check_doc_structure() {
-    local status=0 path file
+    local status=0 path file lines
+    if [ ! -f README.md ]; then
+        printf 'doc.structure: falta README.md\n' >&2
+        return 1
+    fi
+    lines=$(wc -l < README.md)
+    if [ "$lines" -gt 60 ]; then
+        printf 'doc.structure: README.md tem %s linhas (limite 60)\n' "$lines" >&2
+        status=1
+    fi
     for path in docs/README.md docs/design docs/adr docs/ref docs/usage docs/ops docs/evidence; do
         if [ ! -e "$path" ]; then
             printf 'doc.structure: falta %s\n' "$path" >&2
@@ -261,6 +271,7 @@ gate_pkg_dry_run() {
 }
 
 run fmt.check cargo fmt --all --check
+run size.file_length tools/check-file-length.sh
 run lint.clippy cargo clippy --all-targets --all-features --locked -- -D warnings
 run lint.clippy.min cargo clippy --all-targets --no-default-features --locked -- -D warnings
 run manifest.identity check_manifest_identity

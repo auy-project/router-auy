@@ -10,5 +10,6 @@
 fn contract_diagnostics() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/ui/*.rs");
+    cases.compile_fail("src/adapter/tests/ui/*.rs");
     cases.pass("tests/ui-pass/*.rs");
 }

@@ -38,6 +38,7 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
         content_type,
         vary,
         cookie,
+        cookies,
         form_method,
         csp,
         preload,
@@ -63,6 +64,7 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
         indexable,
         content_type,
         cookie,
+        cookies,
         form_method,
         csp,
         csrf,
@@ -83,6 +85,7 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
             content_type,
             vary,
             cookie,
+            cookies,
             form_method,
             csp,
             preload,
@@ -192,6 +195,7 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
             const CACHE: ::router_auy::contract::CachePlan = #cache;
             const VARY: &'static [&'static str] = #vary;
             const COOKIE: ::router_auy::contract::CookiePolicy = #cookie;
+            const COOKIES: &'static [::router_auy::contract::CookiePolicy] = #cookies;
             const CSP: ::router_auy::contract::Csp = #csp;
             const CSRF: ::router_auy::contract::CsrfRoute = #csrf;
             const REFERRER_POLICY: ::router_auy::contract::ReferrerPolicy = #referrer_policy;

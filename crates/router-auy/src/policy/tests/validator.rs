@@ -127,3 +127,38 @@ fn handler_cache_keeps_vary() {
         Some("accept-language")
     );
 }
+
+#[test]
+fn handler_cache_forces_no_store_on_error_and_redirect() {
+    let policy = ResponsePolicy::from_spec::<HandlerCacheSpec>().expect("policy");
+    for status in [
+        http::StatusCode::SEE_OTHER,
+        http::StatusCode::INTERNAL_SERVER_ERROR,
+    ] {
+        let mut response = Response::new(http_body_util::Empty::<bytes::Bytes>::new());
+        *response.status_mut() = status;
+        policy.apply(&mut response, None, None).expect("apply");
+        assert_eq!(
+            response
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store"),
+            "status {status}"
+        );
+    }
+    let mut response = Response::new(http_body_util::Empty::<bytes::Bytes>::new());
+    *response.status_mut() = http::StatusCode::NOT_MODIFIED;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, no-cache"),
+    );
+    policy.apply(&mut response, None, None).expect("apply");
+    assert_eq!(
+        response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok()),
+        Some("public, no-cache")
+    );
+}

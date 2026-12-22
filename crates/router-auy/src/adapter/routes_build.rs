@@ -137,7 +137,7 @@ impl<S> Routes<S> {
                 {
                     return route_security(error.into_response());
                 }
-                if let Err(response) = gate.authorize(&mut request, ip) {
+                if let Err(response) = gate.authorize(&mut request, ip).await {
                     return route_security(response);
                 }
 

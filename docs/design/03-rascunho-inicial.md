@@ -1,6 +1,6 @@
 # router-auy — síntese das referências e rascunho inicial
 
-> **Status: rascunho de desenho, não é contrato.** O crate existe e `0.1.0` está preparado para publicação; o que segue é o rascunho histórico.
+> **Status: rascunho de desenho, não é contrato.** O crate existe; a versão da época era `0.1.0` e a árvore atual é `0.4.0`; o que segue é o rascunho histórico.
 > Norma: `MODULE.md` e a tese em `../AIOA-thesis/`; em divergência, eles vencem.
 > Este documento responde a três perguntas: o que cada roteador de referência decide,
 > o que atravessa para o `router-auy` e qual é a menor superfície coerente para começar.

@@ -100,12 +100,12 @@ impl fmt::Debug for OperationId {
 
 /// Parâmetros de path tipados.
 ///
-/// Implementado pelo consumidor via `TypedPath`; o adaptador fornece a implementação
-/// blanket para `axum_extra::routing::TypedPath`.
+/// A macro `#[route]` gera a implementação para o struct de parâmetros declarado no handler;
+/// declare os campos com `#[derive(Deserialize)]` (ou implemente `PathParams` manualmente).
 #[diagnostic::on_unimplemented(
     message = "`{Self}` não é um path tipado",
     label = "o router recusa `Path<String>`/`HashMap` como parâmetros",
-    note = "use um newtype que implemente `FromStr`, como em `#[derive(axum_extra::routing::TypedPath)]`"
+    note = "declare o struct de parâmetros com `#[derive(Deserialize)]` sob `#[route]` (ou implemente `PathParams`); use `Ctx<R>`, não `Path<String>`"
 )]
 pub trait PathParams: DeserializeOwned {
     /// O path com capturas, por exemplo `/orders/{id}`.

@@ -22,6 +22,8 @@ pub use self::support::*;
 mod body_extensions;
 mod support;
 
+mod auth_gate;
+mod auth_integration;
 mod group_01;
 mod group_02;
 mod group_03;

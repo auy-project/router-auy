@@ -211,6 +211,21 @@ where
             .and_then(|value| value.to_str().ok())
     }
 
+    /// Prova de autorização verificada nesta requisição.
+    #[must_use]
+    pub fn authorization(&self) -> Option<&crate::authority::Grant> {
+        self.parts.extensions.get::<crate::authority::Grant>()
+    }
+
+    /// Contexto opaco devolvido pelo `Authorizer`, quando o tipo confere.
+    #[must_use]
+    pub fn authorization_context<T>(&self) -> Option<&T>
+    where
+        T: Send + Sync + 'static,
+    {
+        self.authorization()?.context::<T>()
+    }
+
     /// Valor das extensões da requisição, quando presente.
     ///
     /// Para o estado do app, prefira [`Ctx::state`].
@@ -315,9 +330,11 @@ where
     /// Stream de frames do corpo, sem bufferizar a representação inteira.
     ///
     /// Consome o `Ctx`. O limite de bytes vem de `RouteSpec::BUDGET` e é
-    /// imposto enquanto os frames são lidos: ultrapassar `body_bytes` devolve
-    /// [`RouteError::BodyTooLarge`] e encerra o stream. Cada frame também
-    /// permanece sob o orçamento de eventos e concorrência do adaptador.
+    /// imposto enquanto os frames são lidos: o total dos bytes é descontado de
+    /// `body_bytes` e ultrapassá-lo devolve [`RouteError::BodyTooLarge`],
+    /// encerrando o stream. O permit de concorrência permanece retido até o
+    /// último frame da resposta; `max_events` limita os frames do stream de
+    /// resposta.
     #[must_use]
     pub fn body_stream(self) -> BodyStream {
         BodyStream {

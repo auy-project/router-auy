@@ -1,6 +1,7 @@
 # Evidência — `router-auy`
 
-**Estado:** preparado para publicação; upload não realizado nesta sessão. Este índice declara
+**Estado:** `0.4.0` é a árvore da tag `v0.4.0`; `0.2.0`, `0.2.1` e `0.3.0` publicados no crates.io;
+o upload é feito pelo job de tag do CI, não executado localmente nesta sessão. Este índice declara
 **exatamente** o que é medido pelos comandos e o que permanece fora de medição. `--strict` não é
 selo de pronto: os `not_run` com dono e `required_at` continuam nomeados no catálogo.
 
@@ -10,12 +11,13 @@ selo de pronto: os `not_run` com dono e `required_at` continuam nomeados no cat�
 |---|---|---|---|
 | Formatação | `fmt.check` via `cargo fmt --all --check` | `auy-router` | `./tools/verify.sh` |
 | Tamanho de arquivo editável, testes e documentação inclusive | `size.file_length` via `tools/check-file-length.sh` (teto 500 linhas) | `auy-router` | `./tools/verify.sh` |
+| Estrutura de `docs/` e orçamento do README | `doc.structure` via `check_doc_structure` (`README.md` ≤ 60 linhas; árvore canônica) | `auy-router` | `./tools/verify.sh` |
 | Lint com todas as features | `lint.clippy` (`--all-targets --all-features --locked -- -D warnings`) | `auy-router` | `./tools/verify.sh` |
 | Lint sem features padrão | `lint.clippy.min` (`--all-targets --no-default-features --locked -- -D warnings`) | `auy-router` | `./tools/verify.sh` |
 | Exemplos | `example.build` (`cargo build --all-features --locked --examples`) | `auy-router` | `./tools/verify.sh` |
 | Testes unitários, integração, UI, sem default e doc | `cargo test --all-features --locked` e variantes | `auy-router` | `cargo test --all-features --locked` |
 | Catálogo de gates, estados, dono e `required_at` | `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
-| Presença, `skip_all`, targets e `elapsed_ns` de telemetria; 40 operações por nome e target | `tools/check_instrumentation.sh` e `tests/{observability,telemetry_timing,telemetry_zero_cost}.rs` | `auy-router` | `./tools/verify.sh` |
+| Presença, `skip_all`, targets e `elapsed_ns` de telemetria; 41 operações por nome e target | `tools/check_instrumentation.sh` e `tests/{observability,telemetry_timing,telemetry_zero_cost}.rs` | `auy-router` | `./tools/verify.sh` |
 | Custo por requisição do adaptador contra `axum` puro | `cargo bench --bench overhead` (medianas intercaladas; A/B antes e depois) | `auy-router` | `cargo bench --bench overhead` |
 | Stream e decoder de corpo, incluindo `multipart` | Testes `body_stream_yields_frames`, `body_stream_enforces_route_budget`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` (2,5 MB com `budget` 3,2 MB) e `multipart_decoder_rejects_body_over_route_budget` (3,3 MB, `413` via `field_error`); `cargo test --all-features --locked` e consumidor real com `router-auy/multipart` | `auy-router` | `cargo test --all-features --locked` |
 | Superfície de consumo sem `axum` | `tests/consumer_surface.rs` (estado, headers, params, query, cookie, form, bytes e multipart) e teste unitário de `response::{empty, text, html}` | `auy-router` | `cargo test --all-features --locked` |
@@ -74,10 +76,11 @@ determinismo tiveram prioridade sobre performance, conforme `13-otimizacao-deter
 |---|---|---|---|
 | Paridade visual (pixel/DOM), capturas e orçamento de web vitals | Exige baseline externo e comparação de renderização; não é gate do crate | `e2e` | harness de paridade externo (não existe neste workspace) |
 | Navegador, leitor de tela, contraste e jornada E2E | `test.e2e` está `not_run`: não há harness ponta a ponta do adaptador | `e2e` | `./tools/verify.sh --json` |
-| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente; `0.2.1` já está publicada, mas o `0.3.0` ainda não foi indexado | `api` | `cargo semver-checks` contra `0.2.1` |
+| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente; `0.3.0` já está publicada, mas a árvore `0.4.0` ainda não foi indexada | `api` | `cargo semver-checks` contra `0.3.0` |
 | Snapshot de API pública | `api.snapshot` está `not_run`: `cargo public-api` ausente e sem baseline revisado | `api` | `cargo public-api` → `docs/ref/api.txt` |
+| Conjunto de exports × `public.contracts` | `surface.exports` está `not_run`: `cargo public-api` ausente; a lista de `MODULE.md` foi reconciliada manualmente nesta revisão | `api` | `cargo public-api` e comparação com `MODULE.md` |
 | Atribuição de CPU por função dentro de uma requisição | O gate de instrumentação prova presença/target, não perfil temporal; o mapa vem do bench de operações | `auy-router` | `cargo bench --bench profile_ops` |
-| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` até `router-auy-macros 0.3.0` estar no registry; `0.2.0`/`0.2.1` já estão publicados | `release` | `cargo publish -p router-auy --locked` |
+| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` localmente até `router-auy-macros 0.4.0` estar no registry; a tag `v0.4.0` dispara o job `publish` do CI | `release` | `git push origin v0.4.0` e job `publish` |
 | `ctx --brief`, golden, sidecar e orçamento de 5 arquivos / 12.288 bytes | CLI AIOA ausente; `commands.context` é somente `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
 | Alocações, CPU, RSS e custo em produção | Fora do benchmark interno; medido só em harness externo | `auy-router` | `cargo bench --bench overhead` e harness externo |
 | Sonar, Miri, fuzz contínuo e prova Verus | Gates `not_run` com dono e `required_at` no catálogo | `quality` / `security` / `core` | `./tools/verify.sh --json` |

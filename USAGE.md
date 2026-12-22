@@ -1,13 +1,13 @@
 # router-auy — guia de uso
 
 `router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a requisição e o registry é fechado antes do efeito.
-`0.2.1` está publicada; `0.3.0` adiciona a superfície de storage/capabilities descrita abaixo.
+`0.2.0`, `0.2.1` e `0.3.0` estão publicadas; `0.4.0` é esta árvore (tag `v0.4.0`, upload pelo job de tag do CI) e adiciona a autorização assíncrona, cookies de auth e a superfície de storage/capabilities descrita abaixo.
 
 ## Instalar
 
 ```toml
 [dependencies]
-router-auy = "0.3.0"
+router-auy = "0.4.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -17,9 +17,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 | `serve` | sim | `App::serve` (`axum/tokio`, `tokio/net`) |
 | `multipart` | não | decodificador `multipart/form-data` |
 
-`--no-default-features` mantém só o contrato puro, sem adaptador, macros, `Ctx` ou `serve`. O
-consumidor declara apenas `router-auy`; `router-auy-macros` é o companion interno com parser e
-codegen, reexportado pela superfície.
+`--no-default-features` mantém só o contrato puro, sem adaptador, macros, `Ctx` ou `serve`. O consumidor declara apenas `router-auy`; `router-auy-macros` é o companion interno com parser e codegen, reexportado pela superfície.
 
 ## Primeira operação
 
@@ -47,8 +45,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`#[app]` acrescenta `.finish()` ao corpo: o registry sobe fechado e validado. `scope!` devolve
-`Routes<S>` e prova em compile time que não há método+path nem operação duplicados.
+`#[app]` acrescenta `.finish()` ao corpo: o registry sobe fechado e validado. `scope!` devolve `Routes<S>` e prova em compile time que não há método+path nem operação duplicados.
 
 ## Declarar a rota
 
@@ -88,7 +85,7 @@ struct Comment { id: u64, comment_id: u64 }
 | `head_static = bool` | `false` | `HEAD` sem executar o handler (só assets) |
 | `content_type = "type"` | `application/json` | tipo da representação usado pela política |
 | `vary = ["header", ...]` | vazio | headers que variam a resposta |
-| `cookie = session("name")` | nenhum | cookie de sessão emitido |
+| `cookie = session("name")` / `cookies = [session("name"), transient("name", seconds)]` | nenhum | cookie de sessão principal e cookies adicionais; nomes não podem duplicar |
 | `form_method = ignore\|put\|put_patch\|put_patch_delete` | `ignore` | aceita `_method` de formulário |
 | `csp = strict\|same_origin\|inline\|CAMINHO` | `strict` | política de CSP; `CAMINHO` é uma constante `Csp` |
 | `preload = ["path", ...]` | vazio | `Link: rel=preload` de asset servido pelo app |
@@ -101,12 +98,9 @@ struct Comment { id: u64, comment_id: u64 }
 | `referrer_policy = strict_origin_when_cross_origin\|no_referrer\|same_origin` | `strict_origin_when_cross_origin` | `Referrer-Policy` da rota |
 | `corp = same_origin\|same_site\|cross_origin` | default do app | override de `Cross-Origin-Resource-Policy` da rota |
 
-Cache default: `GET`/`HEAD` público e de leitura recebe `public(60, "v1")`; as demais rotas,
-`CachePlan::PRIVATE`. A macro só emite prazo até 86400 s.
+Cache default: `GET`/`HEAD` público e de leitura recebe `public(60, "v1")`; as demais rotas, `CachePlan::PRIVATE`. A macro só emite prazo até 86400 s.
 
-`csp = same_origin` emite `Csp::STATIC` (`script-src 'self' 'nonce-...'`, sem `strict-dynamic`,
-`style-src 'self' 'unsafe-inline'`). `csp = inline` emite `Csp::INLINE` (`'unsafe-inline'` sem
-nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem de `OriginPolicy`.
+`csp = same_origin` emite `Csp::STATIC` (`script-src 'self' 'nonce-...'`, sem `strict-dynamic`, `style-src 'self' 'unsafe-inline'`). `csp = inline` emite `Csp::INLINE` (`'unsafe-inline'` sem nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem de `OriginPolicy`.
 
 ## O que `finish()` recusa
 
@@ -142,6 +136,7 @@ nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem
 | `ctx.state::<S>()` | `Option<&S>` | estado do app quando o tipo confere; divergente é `None` |
 | `ctx.header("name")` | `Option<&str>` | valor textual de um header |
 | `ctx.extension::<T>()` | `Option<&T>` | extensões da requisição |
+| `ctx.authorization()` / `ctx.authorization_context::<T>()` | `Option<&Grant>` / `Option<&T>` | grant selado e contexto opaco do `Authorizer` |
 | `ctx.decoded_query()` | `Option<&R::Query>` | só com `query = Q` declarado |
 | `ctx.decoded_body()` | `Option<&R::Body>` | só com `body = T` declarado |
 | `ctx.query::<T>().await` | `Result<T, RouteError>` | quando não há query declarada |
@@ -152,8 +147,7 @@ nonce/hash de script) e é sempre declaração explícita. `frame-ancestors` vem
 | `ctx.nonce().await` | `Result<Arc<str>, RouteError>` | mesmo nonce do header CSP |
 | `ctx.client_ip().await` | `Result<Option<IpAddr>, RouteError>` | cadeia confiável |
 
-Com `body`/`query` declarados, use `decoded_body`/`decoded_query`: o adaptador já leu e validou
-uma vez.
+Com `body`/`query` declarados, use `decoded_body`/`decoded_query`: o adaptador já leu e validou uma vez.
 
 ## Respostas
 
@@ -249,31 +243,47 @@ scope! {
 | `service_worker(Asset)` | `/sw.js` |
 | `finish()` | fecha o registry em `Result<App, RouteError>` |
 
-Configuração depois de qualquer mount (inclusive `assets`, `special` ou `service_worker`) é
-`UnsafeManifest` no `finish()`. `with_middleware`, `with_route_middleware`, `mount` e `mount_raw`
-são costuras `doc(hidden)` da macro e de testes, não superfície de uso.
+Configuração depois de qualquer mount (inclusive `assets`, `special` ou `service_worker`) é `UnsafeManifest` no `finish()`. `with_middleware`, `with_route_middleware`, `mount` e `mount_raw` são costuras `doc(hidden)` da macro e de testes, não superfície de uso.
 
 ## Autoridade, origem e limites
 
-- `Authorizer::authorize(&AuthContext)` decide por requisição e devolve `Result<(), RouteError>`.
-  `AuthContext` traz operação, método, path, headers e IP derivado. `Grant` é a prova selada; só o
-  adaptador emite.
-- `Authorization: Bearer` é sintaxe, não autoridade: só a decisão do authorizer muda a exigência de
-  CSRF.
-- `CsrfConfig::new(segredo, "__Host-session")` usa cookie `__Host-csrf` e header `x-csrf-token`;
-  `with_names(cookie, header)` alinha com o formulário SSR. `csrf = exempt("motivo")` é exceção
-  nomeada, com allowlist de origem e nunca com cookie de sessão; `csrf = capability("motivo")` é
-  rota pública sem sessão (bearer no path), sem exigir allowlist quando não há `Origin`.
+- `Authorizer::authorize(&AuthContext)` continua válido para decisões síncronas e produz uma
+  autorização de sessão (`Authorization::session()`), que mantém a exigência de CSRF. Para
+  sessão/risco/MFA assíncronos sobrescreva `Authorizer::decide`, que devolve `AuthorizerFuture`
+  (`Pin<Box<dyn Future<Output = Result<Authorization, RouteError>> + Send>>`):
+  `Authorization::bearer()`/`capability()` dispensam CSRF, `with_context(valor)` anexa um tipo
+  opaco de identidade/sessão e `AuthContext` traz operação, método, path, headers, IP e
+  `EffectClass`. `Grant` é a prova selada emitida pelo adaptador; o handler lê
+  `Ctx::authorization()` e `Ctx::authorization_context::<T>()`.
+- Decisões `StepUp`/`Enrollment`/`Review` viram `403` com códigos estáveis
+  `auth.step_up_required`, `auth.enrollment_required` e `auth.review_required`; nunca executam
+  o handler.
+- `Authorization: Bearer` é sintaxe, não autoridade: só o `Grant` com `AuthMechanism::Bearer`
+  devolvido pelo authorizer dispensa CSRF. `CsrfConfig::new(segredo, "__Host-session")` usa
+  cookie `__Host-csrf` e header `x-csrf-token`; `with_names(cookie, header)` e `with_field(campo)`
+  alinham com o formulário SSR. O token pode vir do header ou do campo `_csrf` (ou nome
+  configurado) em `urlencoded`/`multipart`, com o corpo devolvido intacto ao handler.
+  `csrf = exempt("motivo")` é exceção nomeada, com allowlist de origem e nunca com cookie de
+  sessão; `csrf = capability("motivo")` é rota pública sem sessão (bearer no path), sem exigir
+  allowlist quando não há `Origin`.
+- Cookies: `RouteSpec::COOKIE` declara o cookie principal e `RouteSpec::COOKIES` (ou
+  `cookies = [session("__Host-..."), transient("__Host-...", segundos)]` no `#[route]`) declara
+  cookies adicionais como CSRF e estado OAuth/PKCE. Nomes duplicados falham no boot.
+  `CookiePolicy::transient` limita `Max-Age` ao prazo declarado; `Max-Age=0` (com ou sem
+  `Expires`) é aceito para deleção, e `Set-Cookie` fora da união declarada é recusado.
 - Origem: `Origin` presente e não UTF-8 é negado; header ausente mantém o default. `OriginPolicy`
   é a allowlist; `with_exposed` controla `frame-ancestors`; `cors_allow_headers` é a allowlist do
-  preflight (header pedido fora dela não recebe grant).
+  preflight (header pedido fora dela não recebe grant). A allowlist de `Origin` é checada antes
+  da autenticação; `Sec-Fetch-Site` e CSRF são decididos depois do mecanismo verificado.
 - IP: `TrustedProxies::parse(&["10.0.0.0/8"])` e `IpPolicySet::parse(IpPolicy::allow(...))`.
   `client_ip` lê `Forwarded` da direita para a esquerda antes de `X-Forwarded-For`, só atrás de hop
   confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
 - Rate limit: `RateLimitPolicy::new(burst, per_second).with_retry_after(Duration)`; `429` só traz
   `Retry-After` quando a política o declara.
-- Confirmação: `EffectDecision::Confirmed` libera; `Pending { id, diff }` responde `409` com id e
-  diff; `Denied` responde `403`.
+- Confirmação: `ConfirmationLedger::decide_async(&EffectRequest)` (default adapta `decide`) recebe
+  `effect`, `grant`, `headers` e `confirmation`; `Confirmed` libera, `Pending { id, diff }` responde
+  `409` com id e diff, `Denied` responde `403`. O ledger deve amarrar a confirmação ao sujeito do
+  `grant` e ao efeito.
 - Requisição `0-RTT` não segura, ou com política de IP, responde `425 Too Early`.
 
 ## Middleware
@@ -293,11 +303,7 @@ fn app() -> Result<App, RouteError> {
 }
 ```
 
-`#[middleware]` gera o wrapper `__router_auy_middleware_<nome>`. Em `middleware = [auth::check]`, o
-path qualificado resolve para `auth::__router_auy_middleware_check`. `#[app(middleware = [...])]`
-é global; `#[route(..., middleware = [...])]` é da rota. A ordem é: origem/IP/rate limit/CSRF →
-`_method` → autoridade/confirmação → `304` → concorrência → middleware → decodificação → nonce →
-handler; `timeout` envolve do middleware ao handler.
+`#[middleware]` gera o wrapper `__router_auy_middleware_<nome>`. Em `middleware = [auth::check]`, o path qualificado resolve para `auth::__router_auy_middleware_check`. `#[app(middleware = [...])]` é global; `#[route(..., middleware = [...])]` é da rota. A ordem é: `early-data` (425) → IP → allowlist de `Origin` → rate limit → `_method` → autoridade → `Sec-Fetch-Site`/CSRF → confirmação → `304`/`412` (fora de `handler_cache`) → concorrência → middleware → decodificação → nonce → handler; `timeout` envolve do middleware ao handler.
 
 ## Assets, arquivos especiais e service worker
 
@@ -305,12 +311,11 @@ handler; `timeout` envolve do middleware ao handler.
 use std::collections::BTreeMap;
 use router_auy::asset::Asset;
 
-let mut files = BTreeMap::new();
-files.insert("site.css", Asset::new(include_bytes!("site.css"), "text/css", None)?);
-let href = files["site.css"].versioned_url("/assets/site.css"); // ?v=<12 hex>
-
 #[app]
 fn app() -> Result<App, RouteError> {
+    let mut files = BTreeMap::new();
+    files.insert("site.css", Asset::new(&include_bytes!("site.css")[..], "text/css", None)?);
+    let _href = files["site.css"].versioned_url("/assets/site.css"); // ?v=<12 hex>
     scope! { state: (), routes: [Index] }.assets("/assets", files)
 }
 ```
@@ -338,8 +343,8 @@ imutável, `asset::versioned_cache(version, uri)` só libera quando `?v=` casa.
 scope! { state: (), routes: [Index, Manifest] }
     .special(SpecialFile::robots())
     .special(SpecialFile::sitemap())               // exige origem canônica
-    .special(SpecialFile::declared(SpecialPath::SecurityTxt, include_bytes!("security.txt")))
-    .service_worker(Asset::new(include_bytes!("sw.js"), "text/javascript", None)?)
+    .special(SpecialFile::declared(SpecialPath::SecurityTxt, &include_bytes!("security.txt")[..]))
+    .service_worker(Asset::new(&include_bytes!("sw.js")[..], "text/javascript", None)?)
 ```
 
 `SpecialPath` é allowlist fechada (`robots.txt`, `sitemap.xml`, `/.well-known/*`, `llms.txt`,
@@ -421,14 +426,15 @@ impl FromMultipart for FileSize {
 #[route(POST, "/file", "cms.media.file", body = FileSize,
         body_decoder = decode::<FileSize>,
         budget = (1_073_741_824 + 65_536, 1_024, 4), effect = mutating)]
+#[derive(Deserialize)]
 struct FileParams;
 ```
 
 O adaptador aplica `DefaultBodyLimit::max(BUDGET.body_bytes)` antes da extração: o teto é o da
 rota, não o limite padrão do adaptador. Acima dele a resposta é `413`; `field_error` reconhece
 `LengthLimitError` mesmo após camadas de `Limited`. `TextFields` serve formulários só de texto.
-`Ctx::body_stream()` cobra `BUDGET.body_bytes` por frame e devolve `BodyTooLarge` ao ultrapassar
-o limite, encerrando o stream.
+`Ctx::body_stream()` desconta os bytes de cada frame do total `BUDGET.body_bytes` e devolve
+`BodyTooLarge` ao ultrapassar o limite, encerrando o stream.
 
 ## Storage, capabilities e stream
 
@@ -443,7 +449,8 @@ rotas de conteúdo/URL assinada; `cors_allow_headers` limita o preflight.
         csrf = capability("URL assinada"), origins = ["https://app.example"],
         cors_allow_headers = ["content-type"], referrer_policy = no_referrer,
         corp = cross_origin)]
-struct UploadParams;
+#[derive(Deserialize)]
+struct UploadParams { token: String }
 ```
 `serve_untrusted_stream(body, detected, name, length, digest)` responde `200` sem bufferizar nem
 recalcular digest; para `206`/`304`/`416` use `Untrusted::headers`/`apply_headers`.
@@ -464,7 +471,7 @@ Envelope HTTP `{code, message, retryable?}` sem `reproduce`/dica/path cru; diagn
 
 ## Não fazer
 
-- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.3.0. `mount`/`mount_raw` existem só
+- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.4.0. `mount`/`mount_raw` existem só
   como costuras internas.
 - Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para
   `link`/`Redirect`.

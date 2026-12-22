@@ -1,6 +1,6 @@
 # router-auy — plano AIOA
 
-**Status: rascunho, não é contrato.** O crate `router-auy` existe e `0.1.0` está preparado para publicação; o que segue é o plano histórico de adesão AIOA, não resultado medido neste crate. Norma: `MODULE.md` e `AIOA-thesis/` (fora do workspace).
+**Status: rascunho histórico, não é contrato.** O crate `router-auy` existe; a versão da época era `0.1.0` e a árvore atual é `0.4.0`. O que segue é o plano histórico de adesão AIOA, não resultado medido neste crate. Norma: `MODULE.md` e `AIOA-thesis/` (fora do workspace).
 
 ## 1) Estado e critério de pronto para ser membro AIOA
 
@@ -66,7 +66,7 @@ IDs são reservas; ADR entra no mesmo diff da implementação (`AIOA-thesis/SKIL
 
 ## 5) Rascunho inicial do contrato
 
-Rascunho histórico: o contrato implementado, com oráculo e contraexemplo por invariante, está em `MODULE.md`; a versão preparada para publicação é `0.1.0`.
+Rascunho histórico: o contrato implementado, com oráculo e contraexemplo por invariante, está em `MODULE.md`; a versão da época era `0.1.0` e a árvore atual é `0.4.0`.
 
 ```rust
 // contrato público — sem I/O, sem regra de negócio, sem Response própria

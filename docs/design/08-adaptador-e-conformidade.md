@@ -137,7 +137,7 @@ fixada; "aberto" significa que a implementação deve fechar antes do código co
 
 | # | Achado | Resolução | Status |
 |---|---|---|---|
-| R1 | `01-defesa` §3 proíbe dependência de `auth-auy` no contrato; `04` §2.2 usa `auth_auy::Decision` no estágio 4 | contrato define porta `Authorizer`; `auth-auy` entra no adaptador/root | aberto (P1/P6) |
+| R1 | `01-defesa` §3 proíbe dependência de `auth-auy` no contrato; `04` §2.2 usa `auth_auy::Decision` no estágio 4 | contrato define porta `Authorizer`; `auth-auy` entra no adaptador/root; `Authorization`/`Grant` levam mecanismo e contexto opaco | resolvido em ADR 0018 |
 | R2 | `04` §2.1 põe CSRF no estágio 8; `07` dizia "parte da decisão de auth" | origem antes da auth; token após o parse do corpo e antes do efeito | resolvido em `07` |
 | R3 | `04` §2.2 diz que rate limit não é autorização; `07` o colocava na `Decision` | rate limit e IP policy são política do adaptador; negam, não concedem | resolvido em `07` |
 | R4 | `04` §2.4 proíbe `Vary: Cookie` em cache compartilhado; `07` mandava `Vary: Cookie, Origin` | autenticado é `private`/`no-store`; `Vary: Cookie` só em cache privado | resolvido em `07` |

@@ -5,7 +5,7 @@ error[E0277]: `String` não é um path tipado
    |                   ^^^^^^ o router recusa `Path<String>`/`HashMap` como parâmetros
    |
    = help: the trait `PathParams` is not implemented for `String`
-   = note: use um newtype que implemente `FromStr`, como em `#[derive(axum_extra::routing::TypedPath)]`
+   = note: declare o struct de parâmetros com `#[derive(Deserialize)]` sob `#[route]` (ou implemente `PathParams`); use `Ctx<R>`, não `Path<String>`
 note: required by a bound in `router_auy::contract::RouteSpec::Params`
   --> src/contract/spec.rs
    |

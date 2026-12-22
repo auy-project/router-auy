@@ -91,7 +91,7 @@ where
             parts
                 .extensions
                 .get::<Self>()
-                .copied()
+                .cloned()
                 .ok_or(RouteError::Unauthenticated),
         )
     }

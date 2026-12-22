@@ -2,7 +2,73 @@
 
 Todas as mudanças notáveis do crate `router-auy`, em termos de quem usa, na ordem SemVer.
 A política está em `project-guidelines/docs/11-publicacao-semver.md`. `0.2.0` e `0.2.1` foram
-publicadas no crates.io em 2026-12-21; `0.3.0` prepara a superfície de storage.
+publicadas no crates.io em 2026-12-21 e `0.3.0` em 2026-12-22; `0.4.0` é esta árvore.
+
+## [0.4.0] — 2026-12-22
+
+Quebra para `0.3.0` (por isso `y` sobe): autorização assíncrona com `Authorization`/`Grant`
+contextual, CSRF de formulário, cookies de auth múltiplos/transitórios e gate pós-autenticação
+corrigido para usar o mecanismo verificado. `public.contracts` foi reconciliado com os exports
+reais e a documentação derivada foi alinhada ao contrato.
+
+### Adicionado
+
+- Autorização assíncrona estruturada: `Authorizer::decide` devolve `Authorization`
+  (`AuthMechanism::{Session,Bearer,Capability}` + contexto opaco); `Authorizer::authorize` síncrono
+  continua compatível e vira `Authorization::session()`. `Grant` selado entrega
+  `mechanism()`/`context::<T>()` e `Ctx::authorization()`/`authorization_context::<T>()`. Novos
+  erros estáveis: `RouteError::StepUpRequired`, `EnrollmentRequired` e `ReviewRequired` (`403`,
+  `auth.step_up_required`, `auth.enrollment_required`, `auth.review_required`).
+- `ConfirmationLedger::decide_async` recebe `EffectRequest` com `effect`, `grant`, `headers` e
+  `confirmation`; o default adapta `decide` síncrono. Fluxo de efeito consequente passa a chamar
+  `decide_async` depois da autorização.
+- CSRF de formulário SSR: `CsrfConfig::with_field` (default `_csrf`) e `field_name()`; token pode
+  vir do header ou do campo em `application/x-www-form-urlencoded`/`multipart/form-data`, com o
+  corpo restaurado para o handler.
+- Cookies de auth: `RouteSpec::COOKIES` e `#[route(..., cookies = [session("..."),
+  transient("...", segundos)])]`, `CookiePolicy::transient(...)`/`max_age`; união `COOKIE` +
+  `COOKIES` sem duplicatas; `Max-Age` limitado ao prazo e `Max-Age=0`/`Expires` aceitos para
+  deleção; `ResponsePolicy::has_cookies()`/`allowed_cookies()`.
+- Testes `adapter::tests::auth_gate::*` e `adapter::tests::auth_integration::*` cobrem o gate
+  CSRF/`Sec-Fetch-Site` por mecanismo, bearer assíncrono, step-up, ledger, formulário e cookies.
+  ADR 0018 fecha o desenho com oráculo, contraexemplo e limites.
+- Gate `surface.exports` declarado como `not_run` no catálogo (dono `api`) enquanto
+  `cargo public-api` estiver ausente; `size.file_length` voltou a executar no `verify` e
+  `doc.structure` recusa `README.md` acima de 60 linhas.
+
+### Mudado
+
+- O gate pós-autenticação decide `Sec-Fetch-Site` e CSRF pelo mecanismo verificado:
+  `Bearer`/`Capability` do `Grant` e rotas `csrf = capability` dispensam; `Session` e rotas
+  públicas com cookie continuam exigindo, e `Origin` fora da allowlist segue `403`.
+- `public.contracts` agora enumera os itens públicos reais (incluindo `AuthRequirement`, `Budget`,
+  `EffectClass`, `RouteSpec`, `Project`, `Visibility`, `SameSite`, helpers de `policy`/`asset`,
+  projeções e multipart).
+- `README.md` reduzido ao orçamento de 60 linhas, com links absolutos e exemplo mínimo; guias
+  `USAGE.md`, `SKILL.md`, `docs/usage/storage.md`, `llms*.txt` e estado de publicação atualizados
+  para `0.4.0`.
+- `tools/verify.sh` e `docs/ops/README.md`/`evidence` reconhecem `0.3.0` publicado e o companion
+  `router-auy-macros 0.4.0` como pré-requisito de `pkg.check`/`pkg.dry_run`.
+
+### Corrigido
+
+- Sessão autenticada não escapa mais de `Sec-Fetch-Site: cross-site`; o header forjado
+  `Authorization: Bearer` continua sem autoridade e a rota de capability mantém a allowlist de
+  `Origin`.
+- Diagnóstico de `PathParams` e documentação deixam de citar `axum_extra`/`TypedPath`; o texto
+  aponta `#[derive(Deserialize)]` sob `#[route]` ou implementação manual.
+- Snippets de upload em `docs/usage/storage.md`, `USAGE.md` e `SKILL.md` compilam (derive
+  `Deserialize`, sem conflito de empréstimo e com `response::text`).
+- ADR 0018 completa o template (gatilho, oráculo, contraexemplo, alternativa, não provado e
+  reavaliação), e `llms-full.txt` deixa de citar o export inexistente `AuthChallenge`.
+- `HANDLER_CACHE` agora força `Cache-Control: no-store` também em redirects 3xx (preservando
+  `304` de revalidação), como o contrato declara desde `0.3.0`; teste
+  `handler_cache_forces_no_store_on_error_and_redirect`.
+- Documentos derivados reconciliados com o código: ordem real do pipeline (`early-data` → IP →
+  allowlist de `Origin` → rate limit), opção `cookies` em `USAGE`, acessores `authorization` em
+  `Ctx`, códigos `auth.step_up_required`/`auth.enrollment_required`/`auth.review_required`,
+  allowlist MP3 (`audio/mpeg`), regra de projeção do `Surface`, módulos de `policy`/`adapter` no
+  `llms-full`, snippets `Asset::new` com slice (`&include_bytes!(..)[..]`) e estado de tag/publicação.
 
 ## [0.3.0] — 2026-12-22
 

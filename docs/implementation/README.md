@@ -35,7 +35,7 @@ critério roda e passa; "código escrito" não é DoD.
 2. **ADR no mesmo diff.** Mudança de contrato, costura ou afrouxamento de default vem acompanhada
    da decisão.
 3. **Nenhum gate novo sem teste de remoção.** Se desligar não muda diff, erro ou custo, o gate sai.
-4. `./tools/verify.sh` (sem `--strict`) é o único sinal de pronto disponível: falhas acumuladas, `not_run` nomeado com dono e `required_at`. `--strict` hoje falha por promover os 19 `not_run`; teste verde fora do gate é informação.
+4. `./tools/verify.sh` (sem `--strict`) é o único sinal de pronto disponível: falhas acumuladas, `not_run` nomeado com dono e `required_at`. `--strict` hoje falha por promover o `not_run` do catálogo atual; teste verde fora do gate é informação.
 5. **Derivados nunca são editados à mão.** `auy gen` não existe aqui: golden, sidecar, índice e superfície estão `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).
 6. **Orçamentos são do contrato.** `read_first` ≤ 5 arquivos, `./tools/verify.sh --strict` < 60 s,
    duas execuções idênticas. `ctx` está `not_run` (dono `auy-router`; próximo comando `./tools/verify.sh --strict`).

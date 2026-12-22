@@ -3,11 +3,11 @@
     reason = "itens publicos reexportados por mod.rs; modulo e privado ao crate"
 )]
 use super::{
-    Arc, AuthContext, AuthRequirement, Authorizer, ClientIp, ConfirmationLedger, ConnectInfo,
-    CsrfConfig, EffectDecision, EffectRequest, ErasedMiddleware, Grant, IntoResponse, IpAddr,
-    IpPolicySet, MethodProperties, NonceSource, RateKey, RateLimitPolicy, RateLimiter, Request,
-    Response, RouteEntry, RouteError, SecurityValues, Semaphore, SocketAddr, TrustedProxies,
-    append_vary, auy_trace_result, client_ip, header, origin_allowed,
+    Arc, AuthContext, AuthMechanism, AuthRequirement, Authorizer, ClientIp, ConfirmationLedger,
+    ConnectInfo, CsrfConfig, EffectDecision, EffectRequest, ErasedMiddleware, Grant, IntoResponse,
+    IpAddr, IpPolicySet, MethodProperties, NonceSource, RateKey, RateLimitPolicy, RateLimiter,
+    Request, Response, RouteEntry, RouteError, SecurityValues, Semaphore, SocketAddr,
+    TrustedProxies, append_vary, auy_trace_result, client_ip, header, origin_allowed,
 };
 
 /// Portas configuradas no boot, imutáveis por requisição.
@@ -34,24 +34,26 @@ pub struct RouteRuntime<H> {
     pub middleware: Arc<[ErasedMiddleware]>,
     pub inner: H,
 }
-/// Porta de requisição: limites e origem antes do corpo, autoridade depois dele.
+
+/// Porta de requisição: borda antes da autoridade, autoridade antes do efeito.
 pub struct RequestGate<'a> {
     pub entry: &'a RouteEntry,
     pub ports: &'a RoutePorts,
 }
 
 impl<'a> RequestGate<'a> {
+    /// Constrói a porta para a rota.
     pub fn new(ports: &'a RoutePorts, entry: &'a RouteEntry) -> Self {
         Self { entry, ports }
     }
 }
 
 impl RequestGate<'_> {
-    /// Checagens baratas e independentes do corpo: IP, origem, CSRF e limites.
+    /// Checagens baratas de borda: IP, `early-data`, allowlist de `Origin` e
+    /// rate limit. Não lê o corpo nem decide autenticação.
     ///
-    /// Devolve o IP derivado da cadeia confiável para a fase que depende do
-    /// método efetivo. Um `_method` nunca produz método seguro, então a
-    /// segurança usada por origem/CSRF é a mesma antes e depois do override.
+    /// `Sec-Fetch-*` e CSRF dependem do mecanismo devolvido pelo `Authorizer` e
+    /// ficam em [`Self::authorize`], depois da decisão e antes do efeito.
     pub fn check(&self, request: &mut Request) -> Result<Option<IpAddr>, Response> {
         auy_trace_result!(internal, "route", "route.request.check", {
             self.check_inner(request)
@@ -67,9 +69,6 @@ impl RequestGate<'_> {
         request.extensions_mut().insert(ClientIp(ip));
 
         let is_safe = MethodProperties::of(request.method()).safe;
-        // Nenhum texto do request é evidência de autoridade: só um `Grant`
-        // emitido por autorização verificada pode mudar a exigência de CSRF.
-        let verified = request.extensions().get::<Grant>().is_some();
         let early = request
             .headers()
             .get("early-data")
@@ -87,28 +86,7 @@ impl RequestGate<'_> {
             return Err(RouteError::Forbidden.into_response());
         }
 
-        self.origin_gate(request, Caller { is_safe, verified })?;
-
-        let csrf_required = !is_safe
-            && !verified
-            && !self.entry.csrf().skips_csrf()
-            && (!self.entry.policy().cookie().is_none()
-                || self.entry.auth() == AuthRequirement::Authenticated);
-        if csrf_required {
-            match self.ports.csrf.as_ref() {
-                Some(csrf) => {
-                    if let Err(error) = csrf.validate(request.headers()) {
-                        return Err(error.into_response());
-                    }
-                }
-                None => {
-                    return Err(RouteError::UnsafeManifest {
-                        reason: "rota mutante sem CSRF",
-                    }
-                    .into_response());
-                }
-            }
-        }
+        self.origin_gate(request)?;
 
         if let (Some(limiter), Some(policy)) =
             (self.ports.rate_limiter.as_ref(), self.ports.rate_limit)
@@ -131,37 +109,156 @@ impl RequestGate<'_> {
         Ok(ip)
     }
 
-    /// Autoridade e confirmação: leem o método efetivo, após o `_method`.
-    pub fn authorize(&self, request: &mut Request, ip: Option<IpAddr>) -> Result<(), Response> {
-        auy_trace_result!(internal, "route", "route.authority.authorize", {
-            if self.entry.auth() == AuthRequirement::Authenticated {
-                let Some(authorizer) = self.ports.authorizer.as_ref() else {
-                    return Err(RouteError::Unauthenticated.into_response());
-                };
-                let context = AuthContext {
-                    operation: self.entry.op(),
-                    method: request.method(),
-                    path: request.uri().path(),
-                    headers: request.headers(),
-                    client_ip: ip,
-                };
-                if let Err(error) = authorizer.authorize(&context) {
-                    return Err(error.into_response());
-                }
-                request.extensions_mut().insert(Grant::new());
+    /// Allowlist de `Origin` presente, antes da autenticação.
+    fn origin_gate(&self, request: &Request) -> Result<(), Response> {
+        auy_trace_result!(internal, "route", "route.request.origin_gate", {
+            if request.headers().contains_key(header::ORIGIN)
+                && !origin_allowed(
+                    request.headers(),
+                    self.entry.origins(),
+                    self.ports.canonical_origin,
+                )
+            {
+                return Err(origin_denied());
             }
-            self.confirm_effect(request, ip)
+            Ok(())
         })
     }
 
-    /// Pede decisão ao ledger antes de qualquer efeito consequente.
-    fn confirm_effect(&self, request: &Request, ip: Option<IpAddr>) -> Result<(), Response> {
+    /// Autoriza, aplica CSRF/origem dependentes do mecanismo e pede confirmação
+    /// ao ledger antes de qualquer efeito.
+    pub async fn authorize(
+        &self,
+        request: &mut Request,
+        ip: Option<IpAddr>,
+    ) -> Result<(), Response> {
+        auy_trace_result!(internal, "route", "route.authority.authorize", {
+            self.authorize_inner(request, ip).await
+        })
+    }
+
+    async fn authorize_inner(
+        &self,
+        request: &mut Request,
+        ip: Option<IpAddr>,
+    ) -> Result<(), Response> {
+        if self.entry.auth() == AuthRequirement::Authenticated {
+            let Some(authorizer) = self.ports.authorizer.as_ref() else {
+                return Err(RouteError::Unauthenticated.into_response());
+            };
+            let context = AuthContext {
+                operation: self.entry.op(),
+                method: request.method(),
+                path: request.uri().path(),
+                headers: request.headers(),
+                client_ip: ip,
+                effect: self.entry.effect(),
+            };
+            let authorization = match authorizer.decide(&context).await {
+                Ok(authorization) => authorization,
+                Err(error) => return Err(error.into_response()),
+            };
+            request.extensions_mut().insert(Grant::new(authorization));
+        }
+        self.post_auth_gate(request).await?;
+        self.confirm_effect(request, ip).await
+    }
+
+    /// Checagens pós-autenticação que dependem do mecanismo verificado.
+    async fn post_auth_gate(&self, request: &mut Request) -> Result<(), Response> {
+        let is_safe = MethodProperties::of(request.method()).safe;
+        let mechanism = request.extensions().get::<Grant>().map(Grant::mechanism);
+        let verified_exempt = matches!(
+            mechanism,
+            Some(AuthMechanism::Bearer | AuthMechanism::Capability)
+        );
+        let capability = self.entry.csrf().is_capability();
+
+        if self.entry.origins().allowed().is_empty()
+            && request
+                .headers()
+                .get("sec-fetch-site")
+                .is_some_and(|value| value.as_bytes() == b"cross-site")
+            && !is_safe
+            && !verified_exempt
+            && !capability
+        {
+            return Err(origin_denied());
+        }
+
+        let csrf_required = !is_safe
+            && !self.entry.csrf().skips_csrf()
+            && !verified_exempt
+            && (self.entry.policy().has_cookies()
+                || self.entry.auth() == AuthRequirement::Authenticated);
+
+        // Rota sem CSRF obrigatório (pública, sem cookie): o header explícito
+        // ou `Origin` continua sendo a única forma de distinguir navegação
+        // legítima de POST opaco, como antes do grant existir.
+        if !is_safe
+            && !csrf_required
+            && !verified_exempt
+            && !capability
+            && !request.headers().contains_key(header::ORIGIN)
+        {
+            let header = self
+                .ports
+                .csrf
+                .as_ref()
+                .map_or("x-csrf-token", CsrfConfig::header_name);
+            if !request.headers().contains_key(header) {
+                return Err(origin_denied());
+            }
+        }
+
+        if csrf_required {
+            let Some(csrf) = self.ports.csrf.as_ref() else {
+                return Err(RouteError::UnsafeManifest {
+                    reason: "rota mutante sem CSRF",
+                }
+                .into_response());
+            };
+            let form_token = if request.headers().contains_key(csrf.header_name()) {
+                None
+            } else {
+                match crate::form_method::field_value(
+                    request,
+                    csrf.field_name(),
+                    self.entry.budget().body_bytes,
+                )
+                .await
+                {
+                    Ok(token) => token,
+                    Err(error) => return Err(error.into_response()),
+                }
+            };
+            if let Err(error) = csrf.validate_with_token(request.headers(), form_token.as_deref()) {
+                return Err(error.into_response());
+            }
+        }
+        Ok(())
+    }
+
+    /// Pede decisão assíncrona ao ledger antes de qualquer efeito consequente.
+    async fn confirm_effect(
+        &self,
+        request: &mut Request,
+        ip: Option<IpAddr>,
+    ) -> Result<(), Response> {
         auy_trace_result!(internal, "route", "route.effect.confirm", {
-            self.confirm_effect_inner(request, ip)
+            self.confirm_effect_inner(request, ip).await
         })
     }
 
-    fn confirm_effect_inner(&self, request: &Request, ip: Option<IpAddr>) -> Result<(), Response> {
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "o future Send não pode segurar &Request, pois Request não é Sync"
+    )]
+    async fn confirm_effect_inner(
+        &self,
+        request: &mut Request,
+        ip: Option<IpAddr>,
+    ) -> Result<(), Response> {
         if !self.entry.effect().requires_confirmation() {
             return Ok(());
         }
@@ -176,12 +273,15 @@ impl RequestGate<'_> {
             method: request.method(),
             path: request.uri().path(),
             client_ip: ip,
+            effect: self.entry.effect(),
+            grant: request.extensions().get::<Grant>(),
+            headers: request.headers(),
             confirmation: request
                 .headers()
                 .get(self.ports.confirmation_header)
                 .and_then(|value| value.to_str().ok()),
         };
-        match ledger.decide(&effect) {
+        match ledger.decide_async(&effect).await {
             Ok(EffectDecision::Confirmed) => Ok(()),
             Ok(EffectDecision::Pending { id, diff }) => Err(RouteError::ConfirmationRequired {
                 id: id.into(),
@@ -192,62 +292,10 @@ impl RequestGate<'_> {
             Err(error) => Err(error.into_response()),
         }
     }
-
-    /// Origem declarada, `Sec-Fetch-Site` e presença de CSRF antes do efeito.
-    fn origin_gate(&self, request: &Request, caller: Caller) -> Result<(), Response> {
-        auy_trace_result!(internal, "route", "route.request.origin_gate", {
-            self.origin_gate_inner(request, caller)
-        })
-    }
-
-    fn origin_gate_inner(&self, request: &Request, caller: Caller) -> Result<(), Response> {
-        let Caller { is_safe, verified } = caller;
-        let deny = || {
-            let mut response = RouteError::OriginDenied.into_response();
-            append_vary(response.headers_mut(), "Origin");
-            response
-        };
-        if request.headers().contains_key(header::ORIGIN) {
-            if !origin_allowed(
-                request.headers(),
-                self.entry.origins(),
-                self.ports.canonical_origin,
-            ) {
-                return Err(deny());
-            }
-        } else if !is_safe
-            && !verified
-            && !self.entry.csrf().is_capability()
-            && !request.headers().contains_key(
-                self.ports
-                    .csrf
-                    .as_ref()
-                    .map_or("x-csrf-token", CsrfConfig::header_name),
-            )
-        {
-            return Err(deny());
-        }
-
-        // `Sec-Fetch-Site: cross-site` só nega quando a política da operação é
-        // same-origin; uma origem declarada na allowlist é justamente o caso
-        // legítimo de chamada cross-origin.
-        if self.entry.origins().allowed().is_empty()
-            && request
-                .headers()
-                .get("sec-fetch-site")
-                .is_some_and(|value| value.as_bytes() == b"cross-site")
-            && !is_safe
-            && !verified
-        {
-            return Err(deny());
-        }
-        Ok(())
-    }
 }
 
-/// Evidência verificada disponível antes das checagens de origem.
-#[derive(Clone, Copy, Debug)]
-pub struct Caller {
-    is_safe: bool,
-    verified: bool,
+fn origin_denied() -> Response {
+    let mut response = RouteError::OriginDenied.into_response();
+    append_vary(response.headers_mut(), "Origin");
+    response
 }

@@ -181,6 +181,7 @@ pub struct ResponsePolicy {
     vary: Box<[HeaderName]>,
     vary_value: Option<HeaderValue>,
     cookie: crate::contract::CookiePolicy,
+    extra_cookies: &'static [crate::contract::CookiePolicy],
     content_type: &'static str,
     content_length: Option<u64>,
     handler_cache: bool,

@@ -8,7 +8,10 @@
 //! `GET`, `HEAD` e `OPTIONS` nunca são alcançáveis. Corpo maior que o
 //! orçamento é `413`, não leitura parcial.
 
+use std::borrow::Cow;
+
 use axum::extract::Request;
+use bytes::Bytes;
 use http::{Method, header};
 
 use crate::contract::FormMethod;
@@ -33,34 +36,15 @@ pub(crate) async fn apply(
         if policy.is_ignore() || request.method() != Method::POST {
             return Ok(());
         }
-        let Some(content_type) = request
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned)
-        else {
+        let Some((content_type, bytes)) = buffered_form(request, limit).await? else {
             return Ok(());
         };
-        let media = content_type
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if media != "application/x-www-form-urlencoded" && media != "multipart/form-data" {
-            return Ok(());
-        }
-
-        let body = std::mem::replace(request.body_mut(), axum::body::Body::empty());
-        let bytes = axum::body::to_bytes(body, limit)
-            .await
-            .map_err(|_| RouteError::BodyTooLarge)?;
+        let media = media_type(&content_type);
         let effective = if media == "application/x-www-form-urlencoded" {
             urlencoded_method(&bytes, policy)
         } else {
             multipart_method(&content_type, &bytes, policy)
         };
-        *request.body_mut() = axum::body::Body::from(bytes);
         if let Some(method) = effective? {
             *request.method_mut() = method;
         }
@@ -68,34 +52,104 @@ pub(crate) async fn apply(
     })
 }
 
+/// Lê o valor de um campo de formulário (`urlencoded`/`multipart`) dentro do
+/// orçamento, devolvendo o corpo intacto ao handler.
+///
+/// Usado pelo CSRF para aceitar `_csrf` no corpo de formulários SSR. Retorna
+/// `None` quando o `Content-Type` não é formulário ou o campo não existe.
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "módulo privado: a visibilidade real é a do crate"
+)]
+pub(crate) async fn field_value(
+    request: &mut Request,
+    name: &str,
+    limit: usize,
+) -> Result<Option<Vec<u8>>, RouteError> {
+    auy_trace_result!(internal, "route", "route.form_method.field_value", {
+        let Some((content_type, bytes)) = buffered_form(request, limit).await? else {
+            return Ok(None);
+        };
+        let media = media_type(&content_type);
+        if media == "application/x-www-form-urlencoded" {
+            return urlencoded_field(&bytes, name).map(|value| value.map(Cow::into_owned));
+        }
+        Ok(multipart_field(&content_type, &bytes, name)?.map(<[u8]>::to_vec))
+    })
+}
+
+fn media_type(content_type: &str) -> String {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+}
+
+async fn buffered_form(
+    request: &mut Request,
+    limit: usize,
+) -> Result<Option<(String, Bytes)>, RouteError> {
+    let Some(content_type) = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned)
+    else {
+        return Ok(None);
+    };
+    let media = media_type(&content_type);
+    if media != "application/x-www-form-urlencoded" && media != "multipart/form-data" {
+        return Ok(None);
+    }
+    let body = std::mem::replace(request.body_mut(), axum::body::Body::empty());
+    let bytes = axum::body::to_bytes(body, limit)
+        .await
+        .map_err(|_| RouteError::BodyTooLarge)?;
+    *request.body_mut() = axum::body::Body::from(bytes.clone());
+    Ok(Some((content_type, bytes)))
+}
+
 fn invalid(reason: &'static str) -> RouteError {
     RouteError::InvalidRequest { reason }
 }
+
+/// `%XX` e `+` decodificados sem alocação quando não há escape.
+type FieldBytes<'a> = Cow<'a, [u8]>;
 
 #[expect(
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     reason = "índices derivados de posições do próprio slice; todo acesso fica dentro do len"
 )]
-/// Primeiro `_method` do corpo urlencoded; duplicado é erro, não escolha.
-fn urlencoded_method(body: &[u8], policy: FormMethod) -> Result<Option<Method>, RouteError> {
+/// Valor de um campo urlencoded; duplicado é erro, não escolha.
+fn urlencoded_field<'a>(body: &'a [u8], name: &str) -> Result<Option<FieldBytes<'a>>, RouteError> {
     let mut found: Option<&[u8]> = None;
     for pair in body.split(|byte| *byte == b'&') {
         let (key, value) = pair.iter().position(|byte| *byte == b'=').map_or_else(
             || (pair, &[][..]),
             |index| (&pair[..index], &pair[index + 1..]),
         );
-        if !form_key_is(key, "_method") {
+        if !form_key_is(key, name) {
             continue;
         }
         if found.replace(value).is_some() {
-            return Err(invalid("campo _method duplicado"));
+            return Err(invalid("campo duplicado"));
         }
     }
     let Some(value) = found else {
         return Ok(None);
     };
-    let decoded = percent_decode(value).ok_or_else(|| invalid("_method inválido"))?;
+    Ok(Some(
+        percent_decode(value).ok_or_else(|| invalid("campo inválido"))?,
+    ))
+}
+
+fn urlencoded_method(body: &[u8], policy: FormMethod) -> Result<Option<Method>, RouteError> {
+    let Some(decoded) = urlencoded_field(body, "_method")? else {
+        return Ok(None);
+    };
     let text = std::str::from_utf8(&decoded).map_err(|_| invalid("_method inválido"))?;
     parse_declared(text, policy)
 }
@@ -113,9 +167,9 @@ fn form_key_is(key: &[u8], name: &str) -> bool {
     reason = "índices derivados de posições do próprio slice; todo acesso fica dentro do len"
 )]
 /// Decodifica `%XX` e `+`; sem escape não aloca.
-fn percent_decode(input: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+fn percent_decode(input: &[u8]) -> Option<Cow<'_, [u8]>> {
     if !input.contains(&b'%') && !input.contains(&b'+') {
-        return Some(std::borrow::Cow::Borrowed(input));
+        return Some(Cow::Borrowed(input));
     }
     let mut out = Vec::with_capacity(input.len());
     let mut index = 0;
@@ -137,7 +191,7 @@ fn percent_decode(input: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
             }
         }
     }
-    Some(std::borrow::Cow::Owned(out))
+    Some(Cow::Owned(out))
 }
 
 fn parse_declared(text: &str, policy: FormMethod) -> Result<Option<Method>, RouteError> {
@@ -156,12 +210,12 @@ fn parse_declared(text: &str, policy: FormMethod) -> Result<Option<Method>, Rout
     clippy::arithmetic_side_effects,
     reason = "índices derivados de posições do próprio slice; todo acesso fica dentro do len"
 )]
-/// `_method` de um corpo multipart, com boundary validado.
-fn multipart_method(
+/// Valor de um campo de corpo multipart, com boundary validado.
+fn multipart_field<'a>(
     content_type: &str,
-    body: &[u8],
-    policy: FormMethod,
-) -> Result<Option<Method>, RouteError> {
+    body: &'a [u8],
+    name: &str,
+) -> Result<Option<&'a [u8]>, RouteError> {
     let boundary =
         parameter(content_type, "boundary").ok_or_else(|| invalid("multipart sem boundary"))?;
     if !valid_boundary(boundary) {
@@ -173,10 +227,10 @@ fn multipart_method(
         return Ok(None);
     };
     let mut rest = &body[start + delimiter.len()..];
-    let mut effective: Option<Method> = None;
+    let mut found: Option<&[u8]> = None;
     loop {
         if rest.starts_with(b"--") {
-            return Ok(effective);
+            return Ok(found);
         }
         if !rest.starts_with(b"\r\n") {
             return Err(invalid("multipart malformado"));
@@ -196,15 +250,25 @@ fn multipart_method(
             return Err(invalid("multipart malformado"));
         }
         rest = &rest[delimiter.len()..];
-        if part_field_name(headers) != Some("_method") {
+        if part_field_name(headers) != Some(name) {
             continue;
         }
-        if effective.is_some() {
-            return Err(invalid("campo _method duplicado"));
+        if found.replace(part_body).is_some() {
+            return Err(invalid("campo duplicado"));
         }
-        let text = std::str::from_utf8(part_body).map_err(|_| invalid("_method inválido"))?;
-        effective = parse_declared(text, policy)?;
     }
+}
+
+fn multipart_method(
+    content_type: &str,
+    body: &[u8],
+    policy: FormMethod,
+) -> Result<Option<Method>, RouteError> {
+    let Some(part) = multipart_field(content_type, body, "_method")? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(part).map_err(|_| invalid("_method inválido"))?;
+    parse_declared(text, policy)
 }
 
 /// Nome do campo do part, lido só do `Content-Disposition`.

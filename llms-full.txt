@@ -5,7 +5,7 @@
 > [`USAGE.md`](USAGE.md), [`docs/usage/storage.md`](docs/usage/storage.md),
 > [`docs/usage/agents.md`](docs/usage/agents.md) e [`docs/usage/errors.md`](docs/usage/errors.md).
 
-`router-auy` `0.3.0` (publicação pendente; `0.2.0`/`0.2.1` publicadas) projeta operações nomeadas
+`router-auy` `0.4.0` (tag `v0.4.0`, upload pelo job de tag do CI; `0.2.0`/`0.2.1`/`0.3.0` publicadas) projeta operações nomeadas
 em rotas tipadas sobre `axum`. O contrato é neutro ao adaptador; a projeção `axum` vive atrás de
 `axum-adapter`. Rust 1.92+, edition 2024. Licença MIT OR Apache-2.0. Gate: `./tools/verify.sh`.
 
@@ -13,15 +13,15 @@ em rotas tipadas sobre `axum`. O contrato é neutro ao adaptador; a projeção `
 
 | Módulo | Conteúdo |
 |---|---|
-| `contract` | `RouteSpec`, `PathParams`, `Project`, `OperationId`, `CachePlan`, `CookiePolicy`, `Csp`, `OriginPolicy`, `Budget`, `FormMethod`, `MethodProperties`, `AuthRequirement`, `EffectClass`, `CsrfRoute`, `ReferrerPolicy`, `CrossOriginResourcePolicy`, `BodyDecoder`/`BodyFuture`/`RequestBody`, `ETag`, `Conditional`, `Visibility` |
-| `adapter` | `Routes`, `App`, `Ctx`, `RouteResult`, `Body`, `BodyStream`, `Request`, `Response`, `CspNonce`, `ClientIp`, `RouteRegistry`, `RouteEntry` |
+| `contract` | `RouteSpec`, `PathParams`, `Project`, `OperationId`, `CachePlan`, `CookiePolicy`, `SameSite`, `Csp`, `OriginPolicy`, `Budget`, `FormMethod`, `MethodProperties`, `AuthRequirement`, `EffectClass`, `CsrfRoute`, `ReferrerPolicy`, `CrossOriginResourcePolicy`, `BodyDecoder`/`BodyFuture`/`RequestBody`, `media_type`, `BytesBody`, `EmptyBody`, `ETag`, `Conditional`, `Visibility` |
+| `adapter` | `Routes`, `App`, `Ctx`, `RouteResult`, `Body`, `BodyStream`, `Request`, `Response`, `CspNonce`, `ClientIp`, `ErasedMiddleware`, `RouteMeta`, `TypedRoute`, `route_meta_conflict`, `route_op_conflict`, `SERVICE_WORKER_PATH` |
 | `response` | `empty`, `text`, `html`; reexporta `Body`, `Response` |
-| `authority` | `Authorizer`/`AuthContext`, `CsrfConfig`, `RateLimiter`/`RateLimitPolicy`/`RateKey`, `NonceSource`, `ConfirmationLedger`/`EffectRequest`/`EffectDecision`, `IpPolicy`/`IpPolicySet`/`TrustedProxies`/`client_ip` |
+| `authority` | `Authorizer`/`AuthContext`/`AuthorizerFuture`, `Authorization`/`AuthMechanism`/`Grant`, `CsrfConfig`, `RateLimiter`/`RateLimitPolicy`/`RateKey`, `NonceSource`, `ConfirmationLedger`/`ConfirmationFuture`/`EffectRequest`/`EffectDecision`, `IpPolicy`/`IpPolicySet`/`TrustedProxies`/`client_ip` |
 | `asset` | `Asset`, `AssetVersion`, `AssetKey`, `AssetSource`, `decode_path`, `ASSET_CACHE`, `versioned_cache` |
-| `policy` | `ResponsePolicy`, `SecurityHeaders`, `SecurityValues`, `Conditional`, `RangeSpec`, `apply_range`, `parse_range`, `evaluate_conditional`, `evaluate_conditional_representation`, `evaluate_range`, `ByteRange`, `RangeDecision`, `unsatisfiable_content_range`, `origin_allowed`, `validate_response_cookie`, `cookie_value`, `cache_control` |
+| `policy` | `ResponsePolicy`, `SecurityHeaders`, `SecurityValues`, `RangeSpec`, `apply_range`, `parse_range`, `evaluate_conditional`, `evaluate_conditional_representation`, `evaluate_range`, `ByteRange`, `RangeDecision`, `unsatisfiable_content_range`, `origin_allowed`, `validate_response_cookie`, `cookie_value`, `cache_control` |
 | `registry` | `RouteRegistry`, `RouteEntry` |
 | `projection` | `Surface`, `ToolDescriptor`, `WebMcpForm`, `AgentEvent` |
-| `special` | `SpecialPath`, `SpecialFile`, `SpecialSource`, `OperationsFile`, `CompiledSpecial`, `SPECIAL_CACHE` |
+| `special` | `SpecialPath`, `SpecialFile`, `SpecialSource`, `OperationsFile`, `CompiledSpecial`, `SPECIAL_CACHE`, `SPECIAL_OPERATION`, `compile` |
 | `untrusted` | `DetectedType`, `Disposition`, `Untrusted`, `serve_untrusted`, `serve_untrusted_stream`, `untrusted_file` |
 | `link` / `redirect` | `link::<R>(&params)`, `Redirect::{see_other,temporary,permanent}`, `canonical(origin, &params)` |
 | `multipart` | `decode::<T>`, `FromMultipart`, `MultipartStream`, `Field`, `MultipartError`, `TextFields`, `field_error` (feature `multipart`) |
@@ -38,7 +38,7 @@ fica em `contract`.
 Consts: `OP`, `METHOD`, `AUTH`, `EFFECT`, `CACHE` (`PRIVATE`), `ORIGINS` (`SAME_ORIGIN`), `BUDGET`
 (`DEFAULT`), `TIMEOUT` (`None`), `HEAD_STATIC` (`false`), `CSP` (`STRICT`), `REFERRER_POLICY`
 (`StrictOriginWhenCrossOrigin`), `CROSS_ORIGIN_RESOURCE_POLICY` (`None`), `VARY` (`&[]`), `COOKIE`
-(`NONE`), `CONTENT_TYPE` (`"application/json"`), `CONTENT_LENGTH` (`None`), `HANDLER_CACHE`
+(`NONE`), `COOKIES` (`&[]`), `CONTENT_TYPE` (`"application/json"`), `CONTENT_LENGTH` (`None`), `HANDLER_CACHE`
 (`false`), `CSRF` (`Inherit`), `FORM_METHOD` (`IGNORE`), `PRELOAD` (`&[]`), `SPECULATION_RULES`
 (`None`), `INDEXABLE` (`false`), `DECLARED_QUERY`, `DECLARED_BODY`, `BODY_DECODER`.
 Tipos associados: `Params: PathParams`, `Query: DeserializeOwned + Send + Sync + 'static`,
@@ -69,6 +69,7 @@ erro de compilação.
 | `csp` | `STRICT` (`same_origin` → `STATIC`, `inline` → `INLINE`) |
 | `content_type` | `application/json` |
 | `cookie` | `NONE` |
+| `cookies` | `&[]` (`session("__Host-...")`, `transient("__Host-...", segundos)`) |
 | `form_method` | `IGNORE` |
 | `handler_cache`, `head_static`, `indexable` | `false` |
 
@@ -77,8 +78,17 @@ Demais opções: `handler`, `middleware`, `body`, `query`, `output`, `body_decod
 
 Validação de boot relevante: `Exempt` exige motivo e allowlist de origem; `Capability` exige motivo,
 `auth = public` e nenhum cookie de sessão (allowlist de origem opcional sem `Origin`; se houver
-`Origin`, precisa estar em `origins`). Ambas recusam cookie de sessão. `referrer_policy`/`corp` são
-emitidos como `RouteSpec::REFERRER_POLICY`/`CROSS_ORIGIN_RESOURCE_POLICY`.
+`Origin`, precisa estar em `origins`). Ambas recusam cookie de sessão. `cookies` declara cookies
+adicionais como CSRF e estado OAuth/PKCE; nomes duplicados entre `cookie` e `cookies` falham no
+boot, e todo `Set-Cookie` emitido precisa pertencer à união declarada. `Authorizer::authorize`
+síncrono continua válido; o default de `decide` adapta o sucesso para `Authorization::session()`.
+Para decisões assíncronas (sessão, risco, MFA) sobrescreva `Authorizer::decide`, que devolve `AuthorizerFuture`
+(`Pin<Box<dyn Future<Output = Result<Authorization, RouteError>> + Send>>`). `Authorization` carrega
+`AuthMechanism::{Session, Bearer, Capability}` e contexto opaco por `with_context(valor)`;
+`Grant` é selado no adaptador e lido pelo handler via `Ctx::authorization()` e
+`Ctx::authorization_context::<T>()`. Só `Bearer`/`Capability` do `Grant` dispensam CSRF;
+`Authorization: Bearer` no request não é autoridade. `referrer_policy`/`corp` são emitidos como
+`RouteSpec::REFERRER_POLICY`/`CROSS_ORIGIN_RESOURCE_POLICY`.
 
 ## `Routes` (builder)
 
@@ -97,35 +107,40 @@ aplica `with:` e monta `routes`, provando conflitos em const. `#[app]` chama `fi
 
 ## Pipeline de uma requisição
 
-1. origem, IP, rate limit, CSRF e `early-data`;
+1. `early-data` (425), IP, allowlist de `Origin` presente e rate limit;
 2. `_method` de formulário, quando declarado;
-3. autoridade (`Authorizer`) e confirmação de efeito;
-4. pré-condição `304`/`412` antes do caso de uso;
-5. concorrência (`max_concurrent`);
-6. middleware global e de rota;
-7. decodificação de `body`/`query` declarados;
-8. nonce de CSP;
-9. handler, sob `timeout` quando declarado;
-10. projeção da resposta, política de headers e `Repr-Digest`.
+3. autoridade (`Authorizer`), depois `Sec-Fetch-Site`/CSRF dependentes do mecanismo verificado;
+4. confirmação de efeito;
+5. pré-condição `304`/`412` antes do caso de uso (fora de `handler_cache`);
+6. concorrência (`max_concurrent`);
+7. middleware global e de rota;
+8. decodificação de `body`/`query` declarados;
+9. nonce de CSP;
+10. handler, sob `timeout` quando declarado;
+11. projeção da resposta, política de headers e `Repr-Digest`.
 
 `HEAD` executa o handler e descarta o corpo, salvo `head_static`. `OPTIONS` e `Allow` derivam do
-registry. `TRACE`/`CONNECT` são recusados. Origem, CSRF e limites acontecem antes do corpo; em
-capability, `Origin` presente ainda passa pela allowlist da rota. Erros das etapas da rota também
-recebem `Referrer-Policy`/`CORP` da rota.
+registry. `TRACE`/`CONNECT` são recusados. `Origin` presente, IP e rate limit acontecem antes do
+corpo; CSRF valida header `x-csrf-token` (configurável) ou campo `_csrf` (configurável) em
+`urlencoded`/`multipart` depois da autoridade e antes do efeito, devolvendo o corpo intacto ao
+handler; em capability, `Origin` presente ainda passa pela allowlist da rota. Erros das etapas da
+rota também recebem `Referrer-Policy`/`CORP` da rota.
 
 ## `Ctx<R>`
 
 `params()`, `headers()`, `method()`, `uri()`, `cookie(name)`, `state::<S>()`, `header(name)`,
-`extension::<T>()`, `decoded_query()`, `decoded_body()`, `queries::<T>(name)`, e os assíncronos
+`extension::<T>()`, `authorization()`, `authorization_context::<T>()`, `decoded_query()`,
+`decoded_body()`, `queries::<T>(name)`, e os assíncronos
 `query::<T>()`, `json::<T>()`, `form::<T>()`, `bytes()`, `nonce()`, `client_ip()`. `state::<S>()`
 devolve `Option<&S>` só quando o tipo confere com o estado montado; `header(name)` devolve o valor
 textual. `body_stream()` devolve `BodyStream` e consome o `Ctx` (`stream.next().await`).
 `json`/`form`/`bytes`/`body_stream` consomem o `Ctx`; `query` pede `&mut self`.
 
-`BodyStream` é `futures_core::Stream<Item = Result<Bytes, RouteError>>`; cada frame é medido
-contra `R::BUDGET.body_bytes`. Ultrapassar o limite devolve `RouteError::BodyTooLarge` (`413`) e
+`BodyStream` é `futures_core::Stream<Item = Result<Bytes, RouteError>>`; os bytes dos frames
+descontam do total `R::BUDGET.body_bytes`. Ultrapassar o limite devolve `RouteError::BodyTooLarge` (`413`) e
 encerra o stream. `DefaultBodyLimit::max(BUDGET.body_bytes)` continua antes de extractors que
-consomem o corpo. O permit de `max_concurrent` fica retido até o último frame da resposta.
+consomem o corpo. O permit de `max_concurrent` fica retido até o último frame da resposta;
+`max_events` limita os frames do stream de resposta.
 
 ## Respostas
 
@@ -135,7 +150,8 @@ rota declara `content_type` compatível (ou `handler_cache = true`). Saída tipa
 `output = T` e `Project`; `Redirect` e `Teapot` são retornados como `T`, não como `Response`.
 
 Com `handler_cache`, o handler é dono de `ETag`/`Cache-Control`/`Content-Type`/`Content-Length` da
-representação; o adaptador força `Cache-Control: no-store` quando o status é erro ou redirect.
+representação; o adaptador força `Cache-Control: no-store` quando o status é erro ou redirect
+(exceto `304` de revalidação).
 Sem `handler_cache`, a política grava headers de representação e `HANDLER_CACHE` não é usado para
 criar validador implícito.
 
@@ -148,7 +164,18 @@ criar validador implícito.
 - `CachePlan`: `PRIVATE`, `NO_STORE`, `public(max_age, version)` (≤ 86400 s), `versioned(max_age,
   AssetVersion)`, `asset(AssetVersion)` (`public, max-age=31536000, immutable`),
   `with_last_modified(secs)`.
-- `CookiePolicy`: `NONE`, `session(name)`; `SameSite::{Lax, Strict, None}`.
+- `CookiePolicy`: `NONE`, `session(name)`, `transient(name, segundos)`; campo `max_age` limita
+  `Max-Age`; `SameSite::{Lax, Strict, None}`; `validate_response_cookie` exige `__Host-`,
+  `Secure`, `HttpOnly`, `Path=/` e `Max-Age=0` aceito para deleção.
+- `CsrfConfig`: cookie/header configuráveis (`new(secret, "__Host-session")` usa cookie
+  `__Host-csrf` e header `x-csrf-token`), `with_names(cookie, header)`, `with_field(campo)` para
+  token no corpo `urlencoded`/`multipart`; valida header ou campo depois da autoridade e antes do
+  efeito.
+- `Authorizer::authorize(&AuthContext)`/`Authorizer::decide(&AuthContext)` devolvem `Authorization`
+  (`session()`, `bearer()`, `capability()`, `with_context(valor)`); `AuthContext` traz operação,
+  método, path, headers, IP e `EffectClass`. `ConfirmationLedger::decide(&EffectRequest)` e
+  `decide_async(&EffectRequest)`; `EffectRequest` traz operação, método, path, IP, `EffectClass`,
+  `grant`, headers e `confirmation`. `EffectDecision::{Confirmed, Pending { id, diff }, Denied}`.
 - `SecurityHeaders`: `MODERN` (default), `NONE`, `cross_origin(bool)` (CORP+COOP juntos),
   `cross_origin_resource_policy(CrossOriginResourcePolicy)`, `cross_origin_opener_policy(bool)`,
   `permissions_policy(bool)`, `hsts(bool)`, `include_subdomains(bool)`.
@@ -210,7 +237,7 @@ agents.json, mcp.json, tdmrep.json, carbon.txt}`, `llms.txt`, `llms-full.txt`, `
 ## Conteúdo de usuário
 
 `DetectedType::from_bytes(&[u8]) -> Option<DetectedType>` lê só o prefixo. Variantes: PNG, JPEG,
-WebP, AVIF, GIF, MP4, WebM, MPEG, OGG, PDF, ZIP. HTML, SVG e JavaScript não existem.
+WebP, AVIF, GIF, MP4, WebM, MP3 (`audio/mpeg`), OGG, PDF, ZIP. HTML, SVG e JavaScript não existem.
 
 - `serve_untrusted(bytes, detected, name) -> Response<Bytes>`: headers fixos e `Repr-Digest`
   calculado dos bytes completos; `untrusted_file` (feature `axum-adapter`) converte para
@@ -237,7 +264,8 @@ O router não conhece disco, S3, assinatura, quarentena nem antivírus. `storage
    `security.*` no router.
 4. Download usa os helpers de condicional/range e `Untrusted`/`serve_untrusted_stream`; o
    `Repr-Digest` é calculado uma vez no upload e reutilizado em `200`/`206`/`304`.
-5. Cache longo só com `AssetVersion`/`?v=`; `HANDLER_CACHE` erra com `no-store`.
+5. Cache longo só com `AssetVersion`/`?v=`; `HANDLER_CACHE` força `no-store` em erro ou redirect
+   (exceto `304` de revalidação).
 6. `referrer_policy = no_referrer`, `corp = cross_origin` e `cors_allow_headers` fecham a
    superfície do host de conteúdo/URL assinada.
 
@@ -249,6 +277,7 @@ Guia completo e checklist em [`docs/usage/storage.md`](docs/usage/storage.md); d
 Envelope HTTP: `code`, `message`, `retryable`. Diagnóstico (`RouteError::envelope()`): acrescenta
 `reproduce` e `hint`. Códigos: `unmatched.operation`, `route.invalid_params`,
 `route.manifest_invalid`, `origin.denied`, `csrf.invalid`, `auth.unauthenticated`, `auth.forbidden`,
+`auth.step_up_required`, `auth.enrollment_required`, `auth.review_required`,
 `route.invalid_request`, `route.body_too_large`, `route.unsupported_media_type`,
 `route.precondition_failed`, `route.too_early`, `effect.confirmation_required`,
 `route.limit_exceeded`. Só `limit_exceeded` e `too_early` são retryable. Status e regras em
@@ -275,8 +304,12 @@ valem com instrumento, commit, população e versões fixadas.
 - Não configurar origem/CSRF/limites depois do mount.
 - Não confundir middleware global com middleware de rota, nem path qualificado com relativo.
 - Não contar com preflight refletindo headers: declare `cors_allow_headers`.
+- Não declarar cookie fora de `cookie`/`cookies`, nem esperar `Max-Age` além do prazo de
+  `transient`; `Set-Cookie` fora da união declarada é recusado na resposta.
 - Não usar `csrf = capability` com `auth = authenticated`/cookie de sessão; a capability não é
   autorização de terceiros e a assinatura é do storage.
+- Não confiar em `Authorization: Bearer` do request como autoridade: só o `Grant` devolvido pelo
+  `Authorizer` decide, e `AuthMechanism::{Bearer,Capability}` do grant é que dispensam CSRF.
 - Não bufferizar upload/download inteiro; `body_stream` cobra bytes e `serve_untrusted_stream` não
   recalcula digest.
 - Não recalcular `Repr-Digest` por range, nem servir HTML/SVG/JS da allowlist de conteúdo de

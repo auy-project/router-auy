@@ -7,9 +7,9 @@ use syn::{Error, Expr, Ident, LitStr, Path, Result, Token, Type, bracketed};
 use super::METHODS;
 use super::options::{APP_OPTIONS, AppArgs, NoArgs, ROUTE_OPTIONS, RouteArgs, ScopeArgs};
 use super::parsers::{
-    parse_auth, parse_budget, parse_cache, parse_cookie, parse_corp, parse_csp, parse_csrf,
-    parse_effect, parse_eq, parse_form_method, parse_handler, parse_origins, parse_path_list,
-    parse_referrer_policy, parse_str_list,
+    parse_auth, parse_budget, parse_cache, parse_cookie, parse_cookies, parse_corp, parse_csp,
+    parse_csrf, parse_effect, parse_eq, parse_form_method, parse_handler, parse_origins,
+    parse_path_list, parse_referrer_policy, parse_str_list,
 };
 use crate::codegen::path::handler_name;
 
@@ -65,6 +65,7 @@ impl Parse for RouteArgs {
         let mut content_type = None;
         let mut vary = None;
         let mut cookie = None;
+        let mut cookies = None;
         let mut form_method = None;
         let mut csp = None;
         let mut preload = None;
@@ -178,6 +179,10 @@ impl Parse for RouteArgs {
                     parse_eq(input)?;
                     cookie = Some(parse_cookie(input)?);
                 }
+                "cookies" => {
+                    parse_eq(input)?;
+                    cookies = Some(parse_cookies(input)?);
+                }
                 "form_method" => {
                     parse_eq(input)?;
                     form_method = Some(parse_form_method(input)?);
@@ -229,6 +234,7 @@ impl Parse for RouteArgs {
             content_type,
             vary,
             cookie,
+            cookies,
             form_method,
             csp,
             preload,

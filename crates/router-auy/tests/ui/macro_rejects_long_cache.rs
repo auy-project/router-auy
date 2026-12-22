@@ -3,11 +3,11 @@
 use router_auy::prelude::*;
 
 #[route(GET, "/longo", "lab.long_cache", handler = longo, auth = public, cache = public(90_000, "v1"))]
-#[derive(serde::Deserialize)]
+#[derive(Deserialize)]
 struct Longo;
 
 async fn longo(_: Ctx<Longo>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 fn main() {}

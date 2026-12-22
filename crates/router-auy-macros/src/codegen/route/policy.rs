@@ -5,8 +5,8 @@ use quote::{format_ident, quote};
 use syn::{Expr, LitBool, LitInt, LitStr};
 
 use crate::codegen::parser::{
-    AuthOption, BudgetOption, CacheOption, CorpOption, CspOption, CsrfOption, EffectOption,
-    FormMethodOption, ReferrerPolicyOption,
+    AuthOption, BudgetOption, CacheOption, CookieOption, CorpOption, CspOption, CsrfOption,
+    EffectOption, FormMethodOption, ReferrerPolicyOption,
 };
 
 pub(super) struct PolicyOptions {
@@ -22,6 +22,7 @@ pub(super) struct PolicyOptions {
     pub(super) content_type: Option<LitStr>,
     pub(super) vary: Option<Vec<LitStr>>,
     pub(super) cookie: Option<LitStr>,
+    pub(super) cookies: Option<Vec<CookieOption>>,
     pub(super) form_method: Option<FormMethodOption>,
     pub(super) csp: Option<CspOption>,
     pub(super) preload: Option<Vec<LitStr>>,
@@ -48,6 +49,7 @@ pub(super) struct PolicyTokens {
     pub(super) indexable: TokenStream2,
     pub(super) content_type: TokenStream2,
     pub(super) cookie: TokenStream2,
+    pub(super) cookies: TokenStream2,
     pub(super) form_method: TokenStream2,
     pub(super) csp: TokenStream2,
     pub(super) csrf: TokenStream2,
@@ -237,15 +239,36 @@ fn flags_policy(
 fn response_policy(
     content_type: Option<LitStr>,
     cookie: Option<LitStr>,
+    cookies: Option<Vec<CookieOption>>,
     form_method: Option<FormMethodOption>,
     csp: Option<CspOption>,
-) -> (TokenStream2, TokenStream2, TokenStream2, TokenStream2) {
+) -> (
+    TokenStream2,
+    TokenStream2,
+    TokenStream2,
+    TokenStream2,
+    TokenStream2,
+) {
     let content_type =
         content_type.map_or_else(|| quote!("application/json"), |value| quote!(#value));
     let cookie = cookie.map_or_else(
         || quote!(::router_auy::contract::CookiePolicy::NONE),
         |name| quote!(::router_auy::contract::CookiePolicy::session(#name)),
     );
+    let cookies = cookies.map_or_else(Vec::new, |items| {
+        items
+            .into_iter()
+            .map(|item| match item {
+                CookieOption::Session(name) => {
+                    quote!(::router_auy::contract::CookiePolicy::session(#name))
+                }
+                CookieOption::Transient(name, seconds) => {
+                    quote!(::router_auy::contract::CookiePolicy::transient(#name, ::core::time::Duration::from_secs(#seconds)))
+                }
+            })
+            .collect()
+    });
+    let cookies = quote!(&[#(#cookies),*]);
     let form_method = form_method.map_or_else(
         || quote!(::router_auy::contract::FormMethod::IGNORE),
         |option| {
@@ -259,7 +282,7 @@ fn response_policy(
         Some(CspOption::Inline) => quote!(::router_auy::contract::Csp::INLINE),
         Some(CspOption::Custom(expression)) => quote!(#expression),
     };
-    (content_type, cookie, form_method, csp)
+    (content_type, cookie, cookies, form_method, csp)
 }
 
 pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyTokens {
@@ -276,6 +299,7 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
         content_type,
         vary,
         cookie,
+        cookies,
         form_method,
         csp,
         preload,
@@ -304,8 +328,8 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
     );
     let (handler_cache, head_static, indexable) =
         flags_policy(handler_cache, head_static, indexable);
-    let (content_type, cookie, form_method, csp) =
-        response_policy(content_type, cookie, form_method, csp);
+    let (content_type, cookie, cookies, form_method, csp) =
+        response_policy(content_type, cookie, cookies, form_method, csp);
 
     PolicyTokens {
         auth,
@@ -321,6 +345,7 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
         indexable,
         content_type,
         cookie,
+        cookies,
         form_method,
         csp,
         csrf,

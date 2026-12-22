@@ -7,7 +7,7 @@ use router_auy::prelude::*;
 struct One;
 
 async fn one(_: Ctx<One>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 #[route(GET, "/dup", "dup.two", handler = two, auth = public)]
@@ -15,7 +15,7 @@ async fn one(_: Ctx<One>) -> RouteResult {
 struct Two;
 
 async fn two(_: Ctx<Two>) -> RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(response::empty())
 }
 
 fn main() {

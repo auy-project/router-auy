@@ -29,7 +29,7 @@ struct Probe;
 
 #[cfg(feature = "axum-adapter")]
 async fn probe_handler(_: router_auy::adapter::Ctx<Probe>) -> router_auy::adapter::RouteResult {
-    Ok(axum::response::Response::new(axum::body::Body::empty()))
+    Ok(router_auy::response::empty())
 }
 
 fn public_only(target: &str) -> bool {

@@ -21,6 +21,7 @@ fn options_are_listed_for_diagnostics() {
         "content_type",
         "vary",
         "cookie",
+        "cookies",
         "form_method",
         "preload",
         "indexable",
@@ -83,6 +84,25 @@ fn parses_declared_input_and_output_types() {
         Some("ItemView".to_owned())
     );
 }
+#[test]
+fn parses_extra_cookies_with_transient_bounds() {
+    let Ok(parsed) = syn::parse_str::<super::RouteArgs>(
+        "GET, \"/login\", \"site.login\", cookies = [session(\"__Host-session\"), transient(\"__Host-state\", 600)]",
+    ) else {
+        panic!("lista de cookies deve ser aceita");
+    };
+    let cookies = parsed.cookies.expect("cookies");
+    assert_eq!(cookies.len(), 2);
+    assert!(matches!(cookies[0], super::CookieOption::Session(_)));
+    assert!(matches!(cookies[1], super::CookieOption::Transient(_, 600)));
+    assert!(
+        syn::parse_str::<super::RouteArgs>(
+            "GET, \"/login\", \"site.login\", cookies = [transient(\"__Host-state\", 0)]"
+        )
+        .is_err()
+    );
+}
+
 #[test]
 fn parses_response_policy_options() {
     let Ok(parsed) = syn::parse_str::<super::RouteArgs>(

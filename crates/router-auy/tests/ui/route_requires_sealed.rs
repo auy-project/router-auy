@@ -22,7 +22,7 @@ impl RouteSpec for Params {
     type Params = Params;
     type Query = ();
     type Body = ();
-    type Output = axum::response::Response;
+    type Output = router_auy::adapter::Response<router_auy::adapter::Body>;
 }
 
 fn main() {}

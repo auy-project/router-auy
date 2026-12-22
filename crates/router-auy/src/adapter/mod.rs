@@ -33,8 +33,9 @@ use crate::asset::{
     versioned_cache,
 };
 use crate::authority::{
-    AuthContext, Authorizer, ConfirmationLedger, CsrfConfig, EffectDecision, EffectRequest, Grant,
-    IpPolicySet, NonceSource, RateKey, RateLimitPolicy, RateLimiter, TrustedProxies, client_ip,
+    AuthContext, AuthMechanism, Authorizer, ConfirmationLedger, CsrfConfig, EffectDecision,
+    EffectRequest, Grant, IpPolicySet, NonceSource, RateKey, RateLimitPolicy, RateLimiter,
+    TrustedProxies, client_ip,
 };
 use crate::contract::{
     AuthRequirement, Conditional, ETag, MethodProperties, OperationId, OriginPolicy, PathParams,

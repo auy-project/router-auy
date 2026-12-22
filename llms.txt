@@ -4,7 +4,7 @@
 > requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino
 > ou autoridade. O router não conhece storage, disco, S3, assinatura de URL nem antivírus.
 
-Versão `0.3.0` preparada (publicação pendente); `0.2.0` e `0.2.1` estão publicadas no crates.io.
+Versão `0.4.0` (tag `v0.4.0`, upload pelo job de tag do CI); `0.2.0`, `0.2.1` e `0.3.0` estão publicadas no crates.io.
 Rust 1.92+ (edition 2024). O consumidor declara só `router-auy`; `router-auy-macros` é companion
 interno com parser/codegen. Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md`
 vence.
@@ -27,6 +27,7 @@ vence.
 - [Corpo em stream e decoder extensível](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md)
 - [Superfície de consumo sem axum](docs/adr/0016-superficie-de-consumo-sem-axum.md)
 - [Superfície para storage, capabilities e stream](docs/adr/0017-superficie-para-storage-e-capabilities.md)
+- [Autorização assíncrona, grant e cookies de auth](docs/adr/0018-autorizacao-assincrona-grant-e-cookies-de-auth.md)
 
 ## Fatos canônicos
 
@@ -35,26 +36,39 @@ vence.
 - `#[route]` exige METHOD; `:id` é normalizado para `{id}` do `matchit`. Path é sintaxe fechada:
   sem `?`, `#`, regex, catch-all, captura duplicada ou mais de 26 capturas.
 - `auth` default é autenticado, `effect` deriva do método e `auth = public` é explícito. Autoridade,
-  CSRF e headers canônicos não têm opt-out.
+  CSRF e headers canônicos não têm opt-out. `Authorizer::authorize` síncrono continua válido; o default
+  de `decide` adapta sucesso para `Authorization::session()`. `Authorizer::decide` assíncrono devolve
+  `Authorization` (`session`/`bearer`/`capability`, contexto opaco por `with_context`). `Grant` selado na requisição
+  carrega mecanismo e contexto (`Ctx::authorization()`/`authorization_context::<T>()`); só
+  `Bearer`/`Capability` do `Grant` dispensam CSRF.
 - `scope! { state, with: [...], routes: [...] }` configura antes de qualquer mount; `finish()`
   devolve `Result<App, RouteError>` e `#[app]` o chama. Duplicidade de método+path e de operação é
   provada em compile time.
 - `finish()` também recusa rota autenticada sem authorizer ou sem `WWW-Authenticate`, efeito
   consequente sem ledger, HTML sem fonte de nonce, sessão/mutação autenticada sem CSRF e origem
   canônica ausente para rota same-origin não segura.
-- Middleware roda depois de origem/IP/rate limit/CSRF, `_method`, autoridade, confirmação e do
-  atalho `304`; sob `timeout`/`max_concurrent`; antes da decodificação e do handler.
+- Middleware roda depois de `early-data` (425), IP, allowlist de `Origin` e rate limit, `_method`,
+  autoridade, `Sec-Fetch-Site`/CSRF, confirmação e do atalho `304`/`412` (fora de `handler_cache`);
+  sob `timeout`/`max_concurrent`; antes da decodificação e do handler.
 - `#[route(..., body = T, query = Q, output = T)]` valida a entrada antes do handler e projeta a
   saída com `Project`. Leia com `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.params()`,
   `ctx.queries(name)`, `ctx.state::<S>()`, `ctx.header("name")` e `ctx.extension::<T>()`.
 - Opções de `#[route]`: `handler`, `middleware`, `auth`, `effect`, `body`, `query`, `output`,
   `body_decoder`, `budget`, `timeout`, `cache`, `last_modified`, `handler_cache`, `head_static`,
-  `content_type`, `vary`, `cookie`, `form_method`, `csp`, `preload`, `indexable`, `origins`,
-  `cors_credentials`, `cors_expose`, `cors_allow_headers`, `csrf`, `referrer_policy`, `corp`.
+  `content_type`, `vary`, `cookie`, `cookies`, `form_method`, `csp`, `preload`, `indexable`,
+  `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`, `csrf`, `referrer_policy`,
+  `corp`.
 - Defaults: `Budget` de 1 MiB/1024 eventos/64 concorrentes, `Csp::STRICT`, `content_type`
-  `application/json`, `OriginPolicy::SAME_ORIGIN`, cookie nenhum, `FormMethod::IGNORE`,
+  `application/json`, `OriginPolicy::SAME_ORIGIN`, nenhum cookie, `FormMethod::IGNORE`,
   `ReferrerPolicy::StrictOriginWhenCrossOrigin`, CORP de rota `None`. `GET`/`HEAD` público e de
   leitura ganha cache `public(60, "v1")`; o resto é `PRIVATE`.
+- `cookie` declara o cookie principal; `cookies = [session("__Host-..."),
+  transient("__Host-...", segundos)]` declara cookies adicionais (CSRF, estado OAuth/PKCE). Nomes
+  duplicados falham no boot; `CookiePolicy::transient` limita `Max-Age` ao prazo; `Max-Age=0` é
+  aceito para deleção; `Set-Cookie` fora da união declarada é recusado. `CsrfConfig` valida header
+  `x-csrf-token` (configurável) ou campo `_csrf` (configurável) em `urlencoded`/`multipart`, com o
+  corpo restaurado ao handler. `ConfirmationLedger::decide_async` recebe `EffectRequest` com
+  `effect`, `grant`, `headers` e `confirmation` depois do CSRF, antes do efeito.
 - `client_ip` lê `Forwarded` antes de `X-Forwarded-For`, da direita para a esquerda, só atrás de
   proxy confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
 - CORS vem de `OriginPolicy`: `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`.
@@ -86,7 +100,7 @@ vence.
   `RouteResult`, `Routes`, `RouteError`, `BodyDecoder`, `BodyFuture`, `RequestBody`, `response`,
   `Bytes`, `Parts`, `HeaderMap`, `HeaderName`, `HeaderValue`, `Method`, `StatusCode`, `Uri`,
   `Deserialize` e as macros.
-- `Ctx::body_stream()` entrega `BodyStream` com `.next().await`; cada frame conta contra
+- `Ctx::body_stream()` entrega `BodyStream` com `.next().await`; os bytes dos frames descontam do total
   `BUDGET.body_bytes` e o excesso devolve `RouteError::BodyTooLarge` (`413`), encerrando o stream.
   `DefaultBodyLimit::max(BUDGET.body_bytes)` continua antes da extração.
 - `multipart` é feature opcional com `FromMultipart`, `decode::<T>`, `field_error`,
@@ -102,7 +116,7 @@ vence.
   existência desconhecida (não inventa `304`). `ByteRange` tem `start()`, `end()`, `byte_len()`,
   `content_range(total)`.
 - `HANDLER_CACHE`: handler dono de `ETag`/`Cache-Control`/`Content-Type`/`Content-Length`; resposta
-  de erro ou redirect recebe `Cache-Control: no-store` do adaptador.
+  de erro ou redirect (exceto `304` de revalidação) recebe `Cache-Control: no-store` do adaptador.
 - `Routes::assets`, `special(SpecialFile)` e `service_worker(Asset)` montam manifestos fechados;
   `SpecialPath` é allowlist e `/sw.js` é revalidado, nunca imutável.
 - `Surface::from_registry(&registry, origin, canonical)` projeta `tools()`, `webmcp_forms()` e

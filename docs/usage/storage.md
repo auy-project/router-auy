@@ -83,7 +83,7 @@ O corpo de upload não deve ser bufferizado inteiro para depois gravar. Use
 
 ```rust
 async fn upload(ctx: Ctx<UploadParams>) -> RouteResult<Response> {
-    let token = &ctx.params().token;
+    let token = ctx.params().token.clone();
     // 1. entregue token ao storage; ele valida assinatura e abre o destino.
     // 2. grave os frames em stream, calculando tamanho e SHA-256 incrementalmente.
     let mut stream = ctx.body_stream();
@@ -91,11 +91,11 @@ async fn upload(ctx: Ctx<UploadParams>) -> RouteResult<Response> {
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?; // RouteError::BodyTooLarge encerra o stream
         total = total.saturating_add(chunk.len());
-        // storage.append(token, chunk).await?;
+        // storage.append(&token, chunk).await?;
     }
     // 3. registre a representação (total + digest) para o antivírus e para a resposta.
     let _ = (token, total);
-    Ok((StatusCode::OK, "uploaded").into_response())
+    Ok(response::text("uploaded"))
 }
 ```
 
@@ -103,8 +103,8 @@ async fn upload(ctx: Ctx<UploadParams>) -> RouteResult<Response> {
   o corpo; ele devolve `413` cedo.
 - `Ctx::body_stream()` cobra o mesmo `BUDGET.body_bytes` **enquanto lê**: ultrapassar o limite
   devolve `RouteError::BodyTooLarge` e encerra o stream. Não há leitura silenciosa além do teto.
-- `BUDGET.max_events` limita frames e `BUDGET.max_concurrent` limita requests simultâneos; o
-  permit de concorrência é mantido até o último frame do stream de resposta.
+- `BUDGET.max_events` limita frames do stream de resposta e `BUDGET.max_concurrent` limita requests
+  simultâneos; o permit de concorrência é mantido até o último frame do stream de resposta.
 - O handler deve tratar `BodyTooLarge` como `413` e descartar/remover o arquivo parcial; um
   upload abortado não pode virar representação publicada.
 - `Content-Length` do request não é autoridade de tamanho; o contador do stream e o limite são.
@@ -176,7 +176,7 @@ recebe a porta concreta; o handler não aceita caminho de disco nem URL escolhid
 ## 5. Conteúdo de usuário e entrega em stream
 
 O router trata bytes recebidos de usuário como não confiáveis. `DetectedType::from_bytes`
-reconhece a allowlist fechada (PNG, JPEG, WebP, AVIF, GIF, MP4, WebM, MPEG, OGG, PDF, ZIP); HTML,
+reconhece a allowlist fechada (PNG, JPEG, WebP, AVIF, GIF, MP4, WebM, MP3, OGG, PDF, ZIP); HTML,
 SVG e JavaScript não têm variante. O nome do cliente nunca escolhe extensão nem `inline`/`attachment`.
 
 Para um corpo em memória já disponível, use `untrusted_file(bytes, detected, name)`. Para um
@@ -221,7 +221,7 @@ Se o storage entrega arquivos content-addressed, o SHA-256 já observado no uplo
 
 ```rust
 let version = AssetVersion::from_digest(&sha256_bytes);
-assert_eq!(version.as_str(), &hex_prefix_12);
+assert_eq!(version.as_str().len(), 12);
 ```
 
 A URL precisa carregar `?v=` exatamente igual a `version.as_str()`. `asset::versioned_cache(version, uri)`
@@ -232,7 +232,7 @@ escolher `304`/revalidação/`no-store` explicitamente.
 
 `HANDLER_CACHE` permite que o handler seja dono de `ETag`, `Cache-Control`, `Content-Type` e
 `Content-Length` da representação; em erro ou redirect o adaptador força
-`Cache-Control: no-store`, para que um arquivo rejeitado/pending não herde cache público. Ainda
+`Cache-Control: no-store` (exceto `304` de revalidação), para que um arquivo rejeitado/pending não herde cache público. Ainda
 assim, declare o cache da rota de forma coerente com a porta de storage; não use prazo público
 para conteúdo privado.
 
@@ -270,7 +270,7 @@ para conteúdo privado.
    `Asset` com `Content-Type` do cliente nem HTML/SVG/JS da allowlist.
 6. CORS declara `cors_allow_headers`; signed URL usa `no_referrer`; CORP é sobrescrito só onde o
    host precisa ser embutido.
-7. Cache longo só com `?v=` igual a `AssetVersion`; erro de `HANDLER_CACHE` sai `no-store`.
+7. Cache longo só com `?v=` igual a `AssetVersion`; erro ou redirect de `HANDLER_CACHE` sai `no-store`.
 8. `./tools/verify.sh` e os testes do storage cobrem `413`, `415`, `304`, `412`, `206`, `416`,
    capability sem sessão, origem cross-origin negada e header não declarado no preflight.
 

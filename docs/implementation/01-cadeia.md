@@ -66,7 +66,7 @@ flowchart LR
 - `OperationId` newtype validado: 1–128, `[A-Za-z0-9_.-]`, não vazio.
 - `RouteSpec` selado: `OP`, `METHOD`, `AUTH`, `Params: TypedPath + DeserializeOwned`, `Body`,
   `Output`. Sem `const PATH`; path vem de `Params::PATH`.
-- `AuthRequirement` (requisito, não concessão) e porta `Authorizer` com `Grant` opaco.
+- `AuthRequirement` (requisito, não concessão), porta `Authorizer` (`decide` assíncrono) e `Grant` selado com contexto opaco.
 - `ResponsePolicy` (headers, cookie, cache), `CachePlan`, `VaryKey` canônico, `Conditional`, `ETag`.
 - `RouteError` e `RouterError` com envelope canônico (`code`, `message`, `reproduce`, `hint?`,
   `retryable?`).
@@ -207,7 +207,7 @@ flowchart LR
 - `HeaderSet` canônico e ordenado; valores `HeaderName`/`HeaderValue`; nenhum CRLF possível.
 - CSP estruturada: nonce em HTML, `default-src 'none'`, `base-uri 'none'`, `form-action 'self'`,
   `object-src 'none'`, `frame-ancestors` do manifesto; report-only antes de enforce.
-- `CookiePolicy`: `__Host-` por default, `Secure`, `HttpOnly`, `SameSite`, `Path=/`, sem `Domain`,
+- `CookiePolicy`/`COOKIES`: `__Host-` por default, `Secure`, `HttpOnly`, `SameSite`, `Path=/`, sem `Domain`,
   valor do root.
 - Classes de cache: asset imutável, documento `private`, erro e autenticado `no-store`.
 - `Vary` fechado por `VaryKey`; `Vary: Cookie` só em cache privado.

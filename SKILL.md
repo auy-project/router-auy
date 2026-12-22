@@ -6,7 +6,7 @@ description: >
   budgeted middleware, deterministic error envelopes, and canonical asset versions.
   Load when writing, reviewing, or migrating router-auy code.
 category: rust
-version: "0.3.0"
+version: "0.4.0"
 tags: [rust, axum, routing, cache, assets, storage]
 license: "MIT OR Apache-2.0"
 ---
@@ -14,7 +14,7 @@ license: "MIT OR Apache-2.0"
 # router-auy — uso correto
 
 Use quando escrever, revisar ou migrar código Rust que declara rotas com `router-auy`. O alvo é
-código que compila contra a API real de `0.3.0` e preserva o modelo de manifesto fechado.
+código que compila contra a API real de `0.4.0` e preserva o modelo de manifesto fechado.
 
 ## Autoridade
 
@@ -22,8 +22,9 @@ código que compila contra a API real de `0.3.0` e preserva o modelo de manifest
 autoral e nunca normativa. Em conflito, `MODULE.md` e o rustdoc vencem. O único sinal de prontidão é
 `./tools/verify.sh` (`--json` imprime o catálogo; `--strict` promove `not_run` a falha).
 
-`0.2.0` e `0.2.1` estão publicadas; `0.3.0` prepara a superfície de storage/capabilities. A quebra
-com `0.1.0` veio em `0.2.0`; em `0.3.0` o preflight CORS exige allowlist e `CsrfRoute` fica
+`0.2.0`, `0.2.1` e `0.3.0` estão publicadas; `0.4.0` é esta árvore e adiciona a autorização
+assíncrona, cookies de auth e a superfície de storage/capabilities. A quebra com `0.1.0` veio em
+`0.2.0`; em `0.4.0`, `Sec-Fetch-Site` e CSRF seguem o mecanismo verificado e `CsrfRoute` é
 `non_exhaustive` com `Capability`. `get_route!`, `route!` e `params!` não existem. `mount` e
 `mount_raw` existem apenas como costuras `doc(hidden)` da macro e de testes. Declare só
 `router-auy` no consumidor: `router-auy-macros` é companion interno.
@@ -68,8 +69,10 @@ registro.
 6. Leitura tipada por `ctx.decoded_body()`, `ctx.decoded_query()`, `ctx.params()`,
    `ctx.queries(name)`, `ctx.state::<S>()`, `ctx.header("name")`, `ctx.extension::<T>()`. Não há
    `parts_mut` nem mapa mutável.
-7. Middleware roda depois de origem/IP/rate limit/CSRF, `_method`, autoridade, confirmação e do
-   atalho `304`; sob `timeout` e `max_concurrent`; antes da decodificação e do handler.
+7. `RequestGate::check` roda `early-data` (425), IP, allowlist de `Origin` e rate limit; depois vêm
+   `_method`, autoridade, `Sec-Fetch-Site`/CSRF, confirmação, atalho `304`/`412` (fora de
+   `handler_cache`), concorrência, middleware, decodificação, nonce e handler (sob `timeout` e
+   `max_concurrent`).
 8. `#[app(middleware = [...])]` é global; `#[route(..., middleware = [...])]` é da rota. Path
    qualificado `auth::check` chama `auth::__router_auy_middleware_check`.
 9. O envelope HTTP traz `code`, `message` e `retryable`; nunca `reproduce`, dica de boot ou path cru.
@@ -77,7 +80,8 @@ registro.
 11. Se um nome de API não estiver documentado aqui, leia `src/lib.rs`, `src/contract/mod.rs`,
     `src/adapter/mod.rs`, `tests/v2_surface.rs` e `USAGE.md`. Nunca invente helper.
 12. Opções de resposta pertencem a `#[route]`: `cache`, `last_modified`, `handler_cache`,
-    `head_static`, `content_type`, `vary`, `cookie = session("name")`, `form_method`, `csp`,
+    `head_static`, `content_type`, `vary`, `cookie = session("name")`,
+    `cookies = [session("__Host-..."), transient("__Host-...", segundos)]`, `form_method`, `csp`,
     `preload`, `indexable`, `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`,
     `csrf = exempt("motivo")|capability("motivo")`, `referrer_policy`, `corp`, `budget`,
     `timeout`.
@@ -103,7 +107,7 @@ registro.
 20. `referrer_policy = no_referrer|same_origin|strict_origin_when_cross_origin` e
     `corp = same_origin|same_site|cross_origin` valem para sucesso e erro da rota e vencem o
     handler; `SecurityHeaders` global usa `cross_origin_resource_policy`/`cross_origin_opener_policy`.
-21. `Ctx::body_stream()` devolve `BodyStream`; cada frame conta contra `BUDGET.body_bytes` e o
+21. `Ctx::body_stream()` devolve `BodyStream`; cada frame desconta do total `BUDGET.body_bytes` e o
     excesso vira `RouteError::BodyTooLarge`/`413`, encerrando o stream. `DefaultBodyLimit` continua
     antes da extração.
 22. Conteúdo de usuário só sai por `untrusted_file`, `Untrusted::response`/`apply_headers` ou
@@ -112,6 +116,19 @@ registro.
 23. Download de storage usa `evaluate_conditional_representation`, `evaluate_range`, `ByteRange` e
     `unsatisfiable_content_range` de `router_auy::policy`; não reimplemente `304`/`412`/`206`/`416`.
     Com `handler_cache`, erro/redirect sai com `Cache-Control: no-store`.
+24. Autoridade é decisão por requisição: `Authorizer::authorize` continua válido para decisões
+    síncronas (`Authorization::session()`); `Authorizer::decide` é assíncrono e devolve
+    `Authorization::{session,bearer,capability}`. `with_context(valor)` anexa contexto opaco por
+    tipo; o handler lê `Ctx::authorization()` e `Ctx::authorization_context::<T>()`. `Grant` é
+    selado no adaptador; `Authorization: Bearer` no request não substitui o `Grant` do authorizer.
+    `AuthMechanism::{Bearer,Capability}` do `Grant` dispensa CSRF; `Session` mantém CSRF.
+25. CSRF roda depois de `auth` e antes do efeito: header `x-csrf-token` (configurável) ou campo
+    `_csrf` (configurável) em `urlencoded`/`multipart`, com corpo restaurado ao handler. Cookie
+    declarado com `cookie`/`cookies` valida `__Host-`, `Secure`, `HttpOnly`, `Path=/`, `SameSite` e
+    `Max-Age`; `transient("__Host-...", segundos)` limita `Max-Age` ao prazo; `Max-Age=0` aceito
+    para deleção; `Set-Cookie` fora da união declarada é recusado. `ConfirmationLedger::decide_async`
+    recebe `EffectRequest` com `effect`, `grant`, `headers` e `confirmation` e é consultado depois
+    do CSRF, antes do handler.
 
 ## Rota mínima
 
@@ -213,7 +230,11 @@ fn app() -> Result<App, RouteError> {
 
 O `finish()` recusa rota autenticada sem authorizer ou sem desafio, efeito consequente sem ledger,
 HTML sem fonte de nonce, sessão/mutação autenticada sem CSRF e origem canônica ausente para rota
-same-origin não segura.
+same-origin não segura. `Authorizer::decide` assíncrono devolve `Authorization` (mecanismo
+`Session`/`Bearer`/`Capability` e contexto opaco); `Ctx::authorization()` lê o `Grant` selado e
+`Ctx::authorization_context::<T>()` recupera o contexto. Para coleta de estado de auth/MFA, preserve
+o corpo de formulário permitindo o campo `_csrf` via `CsrfConfig::with_field("_token")` alinhado
+ao template.
 
 ## Middleware
 
@@ -252,7 +273,8 @@ O router não implementa storage. Para upload assinado, declare capability públ
         csrf = capability("URL assinada"), origins = ["https://app.example"],
         cors_allow_headers = ["content-type"], referrer_policy = no_referrer,
         corp = cross_origin, budget = (1_073_741_889, 1_024, 4))]
-struct UploadParams;
+#[derive(Deserialize)]
+struct UploadParams { token: String }
 ```
 
 - `csrf = capability("motivo")`: sem cookie de sessão, `auth = public`, motivo escrito; `origins`
@@ -281,7 +303,7 @@ struct UploadParams;
 ```rust
 use router_auy::asset::Asset;
 
-let css = Asset::new(include_bytes!("site.css"), "text/css", None).expect("asset válido");
+let css = Asset::new(&include_bytes!("site.css")[..], "text/css", None).expect("asset válido");
 let href = css.versioned_url("/assets/site.css"); // ?v=<12 hex>
 ```
 
@@ -292,9 +314,15 @@ asset declarado; `CachePlan::public` sem versão para em 86400 s.
 ## Checklist de segurança
 
 - Origem presente e não UTF-8 é negada; ausente mantém o default.
-- `Authorization: Bearer` é sintaxe, não autoridade; só o authorizer decide.
-- Efeitos só depois de origem, CSRF, IP, orçamento e, quando declarado, ledger de confirmação.
-- Cookie só quando declarado, com `__Host-`, `Secure`, `HttpOnly`, `Path=/` e `SameSite`.
+- `Authorization: Bearer` é sintaxe, não autoridade; só o `Grant` emitido pelo `Authorizer`
+  decide. `AuthMechanism::Session` mantém CSRF; `Bearer`/`Capability` o dispensam.
+- CSRF valida header ou campo de formulário configurado (corpo restaurado ao handler) depois de
+  `auth` e antes da confirmação/efeito; `Sec-Fetch-Site`/CSRF usam o mecanismo verificado.
+- Efeitos consequentes só depois de origem, CSRF, IP, orçamento e `ConfirmationLedger::decide_async`
+  quando declarado; o ledger recebe `EffectRequest` com `grant`, headers e `confirmation`.
+- Cookie só quando declarado em `cookie`/`cookies`, com `__Host-`, `Secure`, `HttpOnly`, `Path=/`
+  e `SameSite`; `transient` limita `Max-Age`; `Max-Age=0` permite deleção; cookie fora da união
+  declarada é recusado.
 - `CspNonce` tem `Debug` redigido; não formate o nonce em log.
 - Links e redirects são tipados e same-origin; não há construtor de URL livre.
 - Assets e arquivos especiais vêm do manifesto fechado; nenhum path chega ao disco.
@@ -337,4 +365,5 @@ adaptador, os testes de hardening. `pkg.check` e `pkg.dry_run` seguem `not_run` 
 `docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md` ·
 `docs/adr/0016-superficie-de-consumo-sem-axum.md` ·
 `docs/adr/0017-superficie-para-storage-e-capabilities.md` ·
+`docs/adr/0018-autorizacao-assincrona-grant-e-cookies-de-auth.md` ·
 `docs/usage/storage.md` · `docs/usage/agents.md` · `docs/usage/errors.md`
