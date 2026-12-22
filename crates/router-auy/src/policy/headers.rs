@@ -131,7 +131,13 @@ impl SecurityHeaders {
                 HeaderValue::from_static(PERMISSIONS_POLICY),
             ));
         }
-        if self.hsts && canonical_origin.is_some_and(|origin| origin.starts_with("https://")) {
+        if self.hsts
+            && canonical_origin.is_some_and(|origin| {
+                origin
+                    .split_once("://")
+                    .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https"))
+            })
+        {
             let value = if self.include_subdomains {
                 "max-age=63072000; includeSubDomains"
             } else {

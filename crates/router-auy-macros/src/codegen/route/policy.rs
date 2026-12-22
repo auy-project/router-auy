@@ -170,6 +170,9 @@ fn csrf_policy(csrf: Option<CsrfOption>) -> TokenStream2 {
         Some(CsrfOption::Capability(reason)) => {
             quote!(::router_auy::contract::CsrfRoute::Capability(#reason))
         }
+        Some(CsrfOption::Stateless(reason)) => {
+            quote!(::router_auy::contract::CsrfRoute::Stateless(#reason))
+        }
     }
 }
 

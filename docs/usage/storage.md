@@ -67,6 +67,30 @@ nessa política e que origem/limites são aplicados antes do corpo. Compare o to
 constante, rejeite path traversal no identificador e derive o destino da política do storage, não
 de uma URL fornecida no request.
 
+### Emitir ticket de upload sem sessão
+
+Uma rota que **emite** o ticket (ou qualquer operação pública sem cookie) não é autenticada por
+uma capability; declare `csrf = stateless("motivo")` em vez de forçar `capability`:
+
+```rust
+#[route(
+    POST,
+    "/api/uploads",
+    "uploads.create",
+    handler = create_upload,
+    auth = public,
+    effect = mutating,
+    csrf = stateless("ticket de upload sem sessão"),
+    origins = ["https://app.example"]
+)]
+```
+
+`Stateless` exige motivo não vazio, `auth = public` e cookie ausente. Em runtime dispensa CSRF e a
+exigência de `Origin` ausente para clientes não-browser, mas mantém `Sec-Fetch-Site: cross-site`
+negado e continua validando qualquer `Origin` presente contra a allowlist; `Capability` permanece
+para a rota que **consome** a URL assinada. Ambas falham no `finish()` com cookie de sessão ou
+`auth = authenticated`.
+
 ### Política de resposta da capability
 
 - `referrer_policy = no_referrer` impede que um navegador encaminhe o path assinado a terceiros.

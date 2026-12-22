@@ -95,31 +95,39 @@ fn validate_entry_inner(entry: &RouteEntry) -> Result<(), RouteError> {
             reason: "sitemap só projeta operações GET",
         });
     }
-    if let Some(reason) = entry.csrf().reason() {
-        if reason.trim().is_empty() {
-            return Err(RouteError::PolicyMismatch {
-                op,
-                reason: "isenção de CSRF sem motivo",
-            });
-        }
-        if entry.csrf().is_exempt() && entry.origins().allowed().is_empty() {
-            return Err(RouteError::PolicyMismatch {
-                op,
-                reason: "isenção de CSRF exige allowlist de origem",
-            });
-        }
-        if !cookie.is_none() {
-            return Err(RouteError::PolicyMismatch {
-                op,
-                reason: "isenção de CSRF não vale com cookie de sessão",
-            });
-        }
-        if entry.csrf().is_capability() && entry.auth() != AuthRequirement::Public {
-            return Err(RouteError::PolicyMismatch {
-                op,
-                reason: "rota capability exige auth public",
-            });
-        }
+    validate_csrf(entry)
+}
+
+fn validate_csrf(entry: &RouteEntry) -> Result<(), RouteError> {
+    let op = entry.op();
+    let Some(reason) = entry.csrf().reason() else {
+        return Ok(());
+    };
+    if reason.trim().is_empty() {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "isenção de CSRF sem motivo",
+        });
+    }
+    if entry.csrf().is_exempt() && entry.origins().allowed().is_empty() {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "isenção de CSRF exige allowlist de origem",
+        });
+    }
+    if !entry.policy().cookie().is_none() {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "isenção de CSRF não vale com cookie de sessão",
+        });
+    }
+    if (entry.csrf().is_capability() || entry.csrf().is_stateless())
+        && entry.auth() != AuthRequirement::Public
+    {
+        return Err(RouteError::PolicyMismatch {
+            op,
+            reason: "rota sem sessão exige auth public",
+        });
     }
     Ok(())
 }

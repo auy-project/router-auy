@@ -183,6 +183,57 @@ async fn canonical_origin_normalizes_default_port_and_case() {
     );
 }
 
+#[tokio::test]
+async fn canonical_origin_owned_normalizes_scheme_host_and_default_port_at_finish() {
+    let origin = String::from("HTTPS://Example.COM:443");
+    let app = Routes::new(())
+        .with_canonical_origin(origin)
+        .with_canonical_redirects()
+        .mount_raw::<ItemParams, _, _>(show_item)
+        .finish()
+        .expect("app");
+    let kept = request(
+        &app,
+        Request::builder()
+            .uri("/items/1")
+            .header(header::HOST, "example.com")
+            .header(header::ORIGIN, "https://example.com"),
+    )
+    .await;
+    assert_eq!(kept.status(), StatusCode::OK);
+    assert_eq!(
+        kept.headers()
+            .get(header::STRICT_TRANSPORT_SECURITY)
+            .and_then(|value| value.to_str().ok()),
+        Some("max-age=63072000")
+    );
+    let denied = request(
+        &app,
+        Request::builder()
+            .uri("/items/1")
+            .header(header::HOST, "example.com")
+            .header(header::ORIGIN, "https://evil.example"),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    let redirected = request(
+        &app,
+        Request::builder()
+            .uri("/items/1")
+            .header(header::HOST, "example.com:444"),
+    )
+    .await;
+    assert_eq!(redirected.status(), StatusCode::PERMANENT_REDIRECT);
+    assert_eq!(
+        redirected.headers()[header::LOCATION],
+        "https://example.com/items/1"
+    );
+    let invalid = Routes::new(())
+        .with_canonical_origin(String::from("https://example.com/path"))
+        .finish();
+    assert!(matches!(invalid, Err(RouteError::UnsafeManifest { .. })));
+}
+
 #[test]
 fn canonical_origin_rejects_path_and_lookalike_host() {
     for origin in [

@@ -2,7 +2,26 @@
 
 Todas as mudanças notáveis do crate `router-auy`, em termos de quem usa, na ordem SemVer.
 A política está em `project-guidelines/docs/11-publicacao-semver.md`. `0.2.0` e `0.2.1` foram
-publicadas no crates.io em 2026-12-21 e `0.3.0` em 2026-12-22; `0.4.0` é esta árvore.
+publicadas no crates.io em 2026-12-21 e `0.3.0` e `0.4.0` em 2026-12-22; `0.5.0` é esta árvore.
+
+## [0.5.0] — 2026-12-22
+
+### Adicionado
+
+- `RouteError::domain(status, ErrorEnvelope)` preserva o status declarado, `code`, `message` e
+  `retryable`, mantendo `reproduce`/`hint` apenas no envelope de diagnóstico; `ErrorEnvelope`
+  entra no prelude.
+- `CsrfRoute::Stateless("motivo")` e `csrf = stateless("motivo")`: rota pública sem cookie que
+  dispensa CSRF e `Origin` ausente, mas mantém `Sec-Fetch-Site: cross-site` e allowlist de
+  `Origin` fechados; `finish()` exige `auth = public`.
+- `with_canonical_origin` aceita `&'static str`, `String` ou `Arc<str>`; o `finish()` normaliza
+  esquema/host/porta padrão e valida uma única vez, sem `Box::leak`.
+- ADR 0019 e testes de adaptador, registry, erro e parser da macro para os três pontos.
+
+### Alterado
+
+- Versão do workspace e do companion elevada para `0.5.0`; documentação, `USAGE.md`, `SKILL.md`,
+  `llms*.txt`, `docs/ops`, `docs/evidence` e o gate sincronizados com a árvore.
 
 ## [0.4.0] — 2026-12-22
 

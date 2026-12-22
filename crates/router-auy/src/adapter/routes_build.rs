@@ -87,10 +87,10 @@ impl<S> Routes<S> {
                 nonce: self.nonce.clone(),
                 confirmation: self.confirmation.clone(),
                 confirmation_header: self.confirmation_header,
-                canonical_origin: self.canonical_origin,
+                canonical_origin: Arc::clone(&self.canonical_slot),
                 auth_challenge: self.auth_challenge,
             },
-            security: Arc::new(self.security.to_headers(self.canonical_origin)),
+            security: Arc::new(self.security.to_headers(self.canonical_origin.as_deref())),
             semaphore: Arc::new(Semaphore::new(R::BUDGET.max_concurrent)),
             middleware,
             inner: handler.layer(DefaultBodyLimit::max(R::BUDGET.body_bytes)),
@@ -292,7 +292,7 @@ impl<S> Routes<S> {
                 OperationId::from_static("asset_mount"),
             ));
             let source: Arc<dyn AssetSource> = Arc::new(source);
-            let security = Arc::new(self.security.to_headers(self.canonical_origin));
+            let security = Arc::new(self.security.to_headers(self.canonical_origin.as_deref()));
             let handler = move |OriginalUri(uri): OriginalUri,
                                 method: Method,
                                 headers: HeaderMap| {
@@ -345,7 +345,7 @@ impl<S> Routes<S> {
                 return self;
             }
             let asset = Arc::new(asset);
-            let security = Arc::new(self.security.to_headers(self.canonical_origin));
+            let security = Arc::new(self.security.to_headers(self.canonical_origin.as_deref()));
             let handler = move |headers: HeaderMap, method: Method| {
                 let asset = Arc::clone(&asset);
                 async move {

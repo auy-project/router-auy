@@ -22,7 +22,8 @@ pub struct Routes<S = ()> {
     pub(crate) nonce: Option<Arc<dyn NonceSource>>,
     pub(crate) confirmation: Option<Arc<dyn ConfirmationLedger>>,
     pub(crate) confirmation_header: &'static str,
-    pub(crate) canonical_origin: Option<&'static str>,
+    pub(crate) canonical_origin: Option<Arc<str>>,
+    pub(crate) canonical_slot: CanonicalOriginSlot,
     pub(crate) asset_prefixes: Vec<&'static str>,
     pub(crate) specials: Vec<crate::special::SpecialFile>,
     pub(crate) auth_challenge: Option<&'static str>,
@@ -57,6 +58,7 @@ where
             confirmation: None,
             confirmation_header: "x-confirmation-id",
             canonical_origin: None,
+            canonical_slot: Arc::new(std::sync::OnceLock::new()),
             asset_prefixes: Vec::new(),
             specials: Vec::new(),
             auth_challenge: None,
@@ -153,10 +155,13 @@ impl<S> Routes<S> {
     }
 
     /// Declara a origem canônica do app. Obrigatória para rotas same-origin não seguras.
+    ///
+    /// Aceita `&'static str`, `String` ou `Arc<str>`; a normalização (esquema/host
+    /// minúsculos, porta default removida) e a validação acontecem uma vez no `finish()`.
     #[must_use]
-    pub fn with_canonical_origin(mut self, origin: &'static str) -> Self {
+    pub fn with_canonical_origin(mut self, origin: impl Into<Arc<str>>) -> Self {
         self.reject_late_config();
-        self.canonical_origin = Some(origin);
+        self.canonical_origin = Some(origin.into());
         self
     }
 

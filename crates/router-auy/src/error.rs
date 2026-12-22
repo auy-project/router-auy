@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::convert::Infallible;
+use std::fmt;
 use std::sync::Arc;
 
 use http::{Method, StatusCode};
@@ -133,6 +134,14 @@ pub enum RouteError {
         /// Diff nomeado, já redigido pelo ledger.
         diff: Box<str>,
     },
+    /// Erro de domínio de um caso de uso, com status e envelope já nomeados.
+    #[error("{envelope}")]
+    Domain {
+        /// Status HTTP declarado pelo contrato da operação.
+        status: StatusCode,
+        /// Envelope público; `reproduce`/`hint` só saem no diagnóstico.
+        envelope: ErrorEnvelope,
+    },
 }
 
 impl From<Infallible> for RouteError {
@@ -142,6 +151,16 @@ impl From<Infallible> for RouteError {
 }
 
 impl RouteError {
+    /// Erro de domínio com status declarado e envelope canônico.
+    ///
+    /// Use para mapear falhas de casos de uso (por exemplo `storage.state_conflict` em
+    /// `409`) sem echoes de path, token ou causa interna. `reproduce` e `hint` ficam
+    /// disponíveis em [`Self::envelope`] e são omitidos no corpo HTTP.
+    #[must_use]
+    pub const fn domain(status: StatusCode, envelope: ErrorEnvelope) -> Self {
+        Self::Domain { status, envelope }
+    }
+
     /// Código estável do envelope.
     #[must_use]
     pub const fn code(&self) -> &'static str {
@@ -168,6 +187,7 @@ impl RouteError {
             Self::TooEarly => "route.too_early",
             Self::ConfirmationRequired { .. } => "effect.confirmation_required",
             Self::LimitExceeded { .. } => "route.limit_exceeded",
+            Self::Domain { envelope, .. } => envelope.code,
         }
     }
 
@@ -191,6 +211,7 @@ impl RouteError {
             Self::TooEarly => StatusCode::TOO_EARLY,
             Self::ConfirmationRequired { .. } => StatusCode::CONFLICT,
             Self::LimitExceeded { .. } => StatusCode::TOO_MANY_REQUESTS,
+            Self::Domain { status, .. } => *status,
             Self::DuplicateOperation { .. }
             | Self::RouteConflict { .. }
             | Self::PolicyMismatch { .. }
@@ -201,6 +222,9 @@ impl RouteError {
     /// Envelope público, com dica redigida e opções válidas.
     #[must_use]
     pub fn envelope(&self) -> ErrorEnvelope {
+        if let Self::Domain { envelope, .. } = self {
+            return envelope.clone();
+        }
         let reproduce = match self {
             Self::UnmatchedOperation { op, .. }
             | Self::InvalidParams { op, .. }
@@ -280,6 +304,15 @@ impl RouteError {
     /// [`Self::envelope`], usado por CLI e logs.
     #[must_use]
     pub fn http_envelope(&self) -> ErrorEnvelope {
+        if let Self::Domain { envelope, .. } = self {
+            return ErrorEnvelope {
+                code: envelope.code,
+                message: envelope.message.clone(),
+                reproduce: Cow::Borrowed(""),
+                hint: None,
+                retryable: envelope.retryable,
+            };
+        }
         ErrorEnvelope {
             code: self.code(),
             message: Cow::Owned(self.to_string()),
@@ -292,7 +325,11 @@ impl RouteError {
     /// Se repetir a requisição pode funcionar.
     #[must_use]
     pub const fn retryable(&self) -> bool {
-        matches!(self, Self::LimitExceeded { .. } | Self::TooEarly)
+        match self {
+            Self::LimitExceeded { .. } | Self::TooEarly => true,
+            Self::Domain { envelope, .. } => envelope.retryable,
+            _ => false,
+        }
     }
 }
 
@@ -317,121 +354,11 @@ pub struct ErrorEnvelope {
     pub retryable: bool,
 }
 
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-
-    #[test]
-    fn unknown_operation_lists_valid_options() {
-        let error = RouteError::UnmatchedOperation {
-            op: OperationId::from_static("missing"),
-            valid: Arc::from([OperationId::from_static("show_order")]),
-        };
-        let envelope = error.envelope();
-        assert_eq!(envelope.code, "unmatched.operation");
-        assert!(
-            envelope
-                .hint
-                .as_deref()
-                .is_some_and(|hint| hint.contains("show_order"))
-        );
-    }
-    #[test]
-    fn every_code_follows_commons_grammar() {
-        use commons_auy::diagnostic::Code;
-        use std::collections::BTreeSet;
-
-        let op = OperationId::from_static("show");
-        let errors = [
-            RouteError::UnmatchedOperation {
-                op,
-                valid: Arc::from([op]),
-            },
-            RouteError::InvalidParams { op, field: "id" },
-            RouteError::DuplicateOperation { op },
-            RouteError::RouteConflict {
-                method: Method::GET,
-                path: "/a".into(),
-                with: op,
-            },
-            RouteError::PolicyMismatch { op, reason: "x" },
-            RouteError::UnsafeManifest { reason: "x" },
-            RouteError::OriginDenied,
-            RouteError::CsrfInvalid,
-            RouteError::Unauthenticated,
-            RouteError::Forbidden,
-            RouteError::StepUpRequired,
-            RouteError::EnrollmentRequired,
-            RouteError::ReviewRequired,
-            RouteError::InvalidRequest { reason: "x" },
-            RouteError::BodyTooLarge,
-            RouteError::UnsupportedMediaType,
-            RouteError::LimitExceeded {
-                limit: "rate",
-                retry_after: None,
-            },
-            RouteError::UnmatchedPath {
-                valid: Arc::from([op]),
-            },
-            RouteError::MethodNotAllowed {
-                method: Method::GET,
-                path: "/a".into(),
-                allow: "POST".into(),
-            },
-            RouteError::PreconditionFailed,
-            RouteError::TooEarly,
-            RouteError::ConfirmationRequired {
-                id: "id".into(),
-                diff: "diff".into(),
-            },
-        ];
-        let mut codes = BTreeSet::new();
-        for error in &errors {
-            let code = error.code();
-            assert!(Code::try_new(code).is_ok(), "código inválido: {code}");
-            codes.insert(code);
-        }
-        assert_eq!(codes.len(), 17);
-    }
-
-    #[test]
-    fn http_envelope_omits_diagnostics() {
-        let error = RouteError::UnmatchedOperation {
-            op: OperationId::from_static("missing"),
-            valid: Arc::from([OperationId::from_static("show_order")]),
-        };
-        let envelope = error.http_envelope();
-        let json = serde_json::to_value(&envelope).expect("json");
-        assert_eq!(json["code"], "unmatched.operation");
-        assert!(json.get("reproduce").is_none());
-        assert!(json.get("hint").is_none());
-        assert_eq!(json["retryable"], false);
-        assert!(error.envelope().reproduce.contains("cargo test"));
-    }
-
-    #[test]
-    fn body_errors_have_dedicated_status_and_are_not_retryable() {
-        assert_eq!(
-            RouteError::BodyTooLarge.status(),
-            StatusCode::PAYLOAD_TOO_LARGE
-        );
-        assert_eq!(
-            RouteError::UnsupportedMediaType.status(),
-            StatusCode::UNSUPPORTED_MEDIA_TYPE
-        );
-        assert!(!RouteError::BodyTooLarge.retryable());
-        assert!(!RouteError::UnsupportedMediaType.retryable());
-    }
-
-    #[test]
-    fn method_not_allowed_message_does_not_echo_path() {
-        let error = RouteError::MethodNotAllowed {
-            method: Method::DELETE,
-            path: "/secret/<script>".into(),
-            allow: "GET".into(),
-        };
-        assert!(!error.envelope().message.contains("script"));
+impl fmt::Display for ErrorEnvelope {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
+
+#[cfg(test)]
+mod tests;

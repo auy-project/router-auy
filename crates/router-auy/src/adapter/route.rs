@@ -10,6 +10,9 @@ use super::{
     TrustedProxies, append_vary, auy_trace_result, client_ip, header, origin_allowed,
 };
 
+/// Slot preenchido uma vez no `finish()` com a origem canônica normalizada.
+pub type CanonicalOriginSlot = Arc<std::sync::OnceLock<Option<Arc<str>>>>;
+
 /// Portas configuradas no boot, imutáveis por requisição.
 pub struct RoutePorts {
     pub authorizer: Option<Arc<dyn Authorizer>>,
@@ -21,7 +24,7 @@ pub struct RoutePorts {
     pub nonce: Option<Arc<dyn NonceSource>>,
     pub confirmation: Option<Arc<dyn ConfirmationLedger>>,
     pub confirmation_header: &'static str,
-    pub canonical_origin: Option<&'static str>,
+    pub canonical_origin: CanonicalOriginSlot,
     pub auth_challenge: Option<&'static str>,
 }
 
@@ -112,12 +115,13 @@ impl RequestGate<'_> {
     /// Allowlist de `Origin` presente, antes da autenticação.
     fn origin_gate(&self, request: &Request) -> Result<(), Response> {
         auy_trace_result!(internal, "route", "route.request.origin_gate", {
+            let canonical = self
+                .ports
+                .canonical_origin
+                .get()
+                .and_then(|value| value.as_deref());
             if request.headers().contains_key(header::ORIGIN)
-                && !origin_allowed(
-                    request.headers(),
-                    self.entry.origins(),
-                    self.ports.canonical_origin,
-                )
+                && !origin_allowed(request.headers(), self.entry.origins(), canonical)
             {
                 return Err(origin_denied());
             }
@@ -173,6 +177,7 @@ impl RequestGate<'_> {
             Some(AuthMechanism::Bearer | AuthMechanism::Capability)
         );
         let capability = self.entry.csrf().is_capability();
+        let csrf_free = capability || self.entry.csrf().is_stateless();
 
         if self.entry.origins().allowed().is_empty()
             && request
@@ -198,7 +203,7 @@ impl RequestGate<'_> {
         if !is_safe
             && !csrf_required
             && !verified_exempt
-            && !capability
+            && !csrf_free
             && !request.headers().contains_key(header::ORIGIN)
         {
             let header = self

@@ -1,6 +1,6 @@
 # Evidência — `router-auy`
 
-**Estado:** `0.4.0` é a árvore da tag `v0.4.0`; `0.2.0`, `0.2.1` e `0.3.0` publicados no crates.io;
+**Estado:** `0.5.0` é a árvore da tag `v0.5.0`; `0.2.0`, `0.2.1`, `0.3.0` e `0.4.0` publicados no crates.io;
 o upload é feito pelo job de tag do CI, não executado localmente nesta sessão. Este índice declara
 **exatamente** o que é medido pelos comandos e o que permanece fora de medição. `--strict` não é
 selo de pronto: os `not_run` com dono e `required_at` continuam nomeados no catálogo.
@@ -76,11 +76,11 @@ determinismo tiveram prioridade sobre performance, conforme `13-otimizacao-deter
 |---|---|---|---|
 | Paridade visual (pixel/DOM), capturas e orçamento de web vitals | Exige baseline externo e comparação de renderização; não é gate do crate | `e2e` | harness de paridade externo (não existe neste workspace) |
 | Navegador, leitor de tela, contraste e jornada E2E | `test.e2e` está `not_run`: não há harness ponta a ponta do adaptador | `e2e` | `./tools/verify.sh --json` |
-| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente; `0.3.0` já está publicada, mas a árvore `0.4.0` ainda não foi indexada | `api` | `cargo semver-checks` contra `0.3.0` |
+| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente; `0.4.0` já está publicada, mas a árvore `0.5.0` ainda não foi indexada | `api` | `cargo semver-checks` contra `0.4.0` |
 | Snapshot de API pública | `api.snapshot` está `not_run`: `cargo public-api` ausente e sem baseline revisado | `api` | `cargo public-api` → `docs/ref/api.txt` |
 | Conjunto de exports × `public.contracts` | `surface.exports` está `not_run`: `cargo public-api` ausente; a lista de `MODULE.md` foi reconciliada manualmente nesta revisão | `api` | `cargo public-api` e comparação com `MODULE.md` |
 | Atribuição de CPU por função dentro de uma requisição | O gate de instrumentação prova presença/target, não perfil temporal; o mapa vem do bench de operações | `auy-router` | `cargo bench --bench profile_ops` |
-| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` localmente até `router-auy-macros 0.4.0` estar no registry; a tag `v0.4.0` dispara o job `publish` do CI | `release` | `git push origin v0.4.0` e job `publish` |
+| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` localmente até `router-auy-macros 0.5.0` estar no registry; a tag `v0.5.0` dispara o job `publish` do CI | `release` | `git push origin v0.5.0` e job `publish` |
 | `ctx --brief`, golden, sidecar e orçamento de 5 arquivos / 12.288 bytes | CLI AIOA ausente; `commands.context` é somente `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
 | Alocações, CPU, RSS e custo em produção | Fora do benchmark interno; medido só em harness externo | `auy-router` | `cargo bench --bench overhead` e harness externo |
 | Sonar, Miri, fuzz contínuo e prova Verus | Gates `not_run` com dono e `required_at` no catálogo | `quality` / `security` / `core` | `./tools/verify.sh --json` |

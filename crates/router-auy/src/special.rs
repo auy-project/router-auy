@@ -210,7 +210,7 @@ pub type CompiledSpecial = (SpecialPath, crate::asset::Asset);
 pub fn compile(
     files: Vec<SpecialFile>,
     registry: &RouteRegistry,
-    canonical_origin: Option<&'static str>,
+    canonical_origin: Option<&str>,
 ) -> Result<Vec<CompiledSpecial>, RouteError> {
     auy_trace_result!(public, "route", "route.special.compile", {
         compile_inner(files, registry, canonical_origin)
@@ -220,7 +220,7 @@ pub fn compile(
 fn compile_inner(
     files: Vec<SpecialFile>,
     registry: &RouteRegistry,
-    canonical_origin: Option<&'static str>,
+    canonical_origin: Option<&str>,
 ) -> Result<Vec<CompiledSpecial>, RouteError> {
     let mut seen = std::collections::BTreeSet::new();
     for file in &files {
@@ -249,7 +249,7 @@ fn compile_inner(
 fn generate(
     kind: OperationsFile,
     registry: &RouteRegistry,
-    canonical_origin: Option<&'static str>,
+    canonical_origin: Option<&str>,
     declared_paths: &std::collections::BTreeSet<SpecialPath>,
 ) -> Result<Bytes, RouteError> {
     match kind {

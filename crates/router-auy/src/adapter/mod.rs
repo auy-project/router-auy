@@ -60,6 +60,7 @@ pub type Response<T = Body> = http::Response<T>;
 pub(crate) mod app;
 pub(crate) mod asset;
 pub(crate) mod body;
+pub(crate) mod canonical;
 pub(crate) mod context;
 pub(crate) mod response;
 pub(crate) mod route;
@@ -82,14 +83,14 @@ pub use self::security::SERVICE_WORKER_PATH;
 
 pub(crate) use self::asset::serve_asset;
 pub(crate) use self::body::PermitBody;
+pub(crate) use self::canonical::{CanonicalOrigin, canonical_redirect};
 pub(crate) use self::context::extraction_error;
 pub(crate) use self::response::{
     apply_middleware, apply_response_headers, bound_response, cors_headers, decode_declared,
     execute, pre_conditional, response_nonce, validate_response_headers, vary_for_policy,
 };
-pub(crate) use self::route::{RequestGate, RoutePorts, RouteRuntime};
+pub(crate) use self::route::{CanonicalOriginSlot, RequestGate, RoutePorts, RouteRuntime};
 pub(crate) use self::security::{
-    CanonicalOrigin, WORKER_CACHE, allow_value, append_vary, canonical_redirect,
-    cors_method_allowed, is_document, preflight, preload_as, serve_revalidated,
-    with_applied_security, with_canonical_security,
+    WORKER_CACHE, allow_value, append_vary, cors_method_allowed, is_document, preflight,
+    preload_as, serve_revalidated, with_applied_security, with_canonical_security,
 };

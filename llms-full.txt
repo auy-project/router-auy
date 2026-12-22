@@ -5,7 +5,7 @@
 > [`USAGE.md`](USAGE.md), [`docs/usage/storage.md`](docs/usage/storage.md),
 > [`docs/usage/agents.md`](docs/usage/agents.md) e [`docs/usage/errors.md`](docs/usage/errors.md).
 
-`router-auy` `0.4.0` (tag `v0.4.0`, upload pelo job de tag do CI; `0.2.0`/`0.2.1`/`0.3.0` publicadas) projeta operações nomeadas
+`router-auy` `0.5.0` (tag `v0.5.0`, upload pelo job de tag do CI; `0.2.0`/`0.2.1`/`0.3.0`/`0.4.0` publicadas) projeta operações nomeadas
 em rotas tipadas sobre `axum`. O contrato é neutro ao adaptador; a projeção `axum` vive atrás de
 `axum-adapter`. Rust 1.92+, edition 2024. Licença MIT OR Apache-2.0. Gate: `./tools/verify.sh`.
 
@@ -61,7 +61,7 @@ erro de compilação.
 | `cache` | `public(60, "v1")` em GET/HEAD público de leitura; `PRIVATE` no resto |
 | `origins` | `SAME_ORIGIN` |
 | `cors_allow_headers` | vazio (allowlist do preflight) |
-| `csrf` | `Inherit` (`exempt("motivo")`/`capability("motivo")` explícitos) |
+| `csrf` | `Inherit` (`exempt("motivo")`/`capability("motivo")`/`stateless("motivo")` explícitos) |
 | `referrer_policy` | `strict_origin_when_cross_origin` |
 | `corp` | `None` (herda o default do app) |
 | `budget` | `(1_048_576, 1024, 64)` |
@@ -92,7 +92,8 @@ Para decisões assíncronas (sessão, risco, MFA) sobrescreva `Authorizer::decid
 
 ## `Routes` (builder)
 
-`Routes::new(state)`, `with_authorizer`, `with_auth_challenge`, `with_csrf`, `with_canonical_origin`,
+`Routes::new(state)`, `with_authorizer`, `with_auth_challenge`, `with_csrf`,
+`with_canonical_origin` (aceita `&'static str`/`String`/`Arc<str>`, normalizada no `finish()`),
 `with_canonical_redirects`, `with_nonce_source`, `with_confirmation`, `with_confirmation_header`,
 `with_trusted_proxies`, `with_ip_policy`, `with_rate_limit`, `with_security_headers`,
 `with_response_headers`, `assets(prefix, source)`, `special(SpecialFile)`, `service_worker(Asset)`,
@@ -181,9 +182,10 @@ criar validador implícito.
   `permissions_policy(bool)`, `hsts(bool)`, `include_subdomains(bool)`.
 - `ReferrerPolicy`: `StrictOriginWhenCrossOrigin` (default), `NoReferrer`, `SameOrigin`.
 - `CrossOriginResourcePolicy`: `SameOrigin`, `SameSite`, `CrossOrigin`.
-- `CsrfRoute`: `Inherit`, `Exempt("motivo")`, `Capability("motivo")`; `is_exempt()`,
-  `is_capability()`, `skips_csrf()`, `reason()`. `reason()` não vazio; `Capability` exige auth
-  público e sem cookie; `Exempt` exige allowlist de origem.
+- `CsrfRoute`: `Inherit`, `Exempt("motivo")`, `Capability("motivo")`, `Stateless("motivo")`;
+  `is_exempt()`, `is_capability()`, `is_stateless()`, `skips_csrf()`, `reason()`. `reason()` não
+  vazio; `Capability` e `Stateless` exigem `auth = public` e sem cookie; `Exempt` exige allowlist
+  de origem; `Stateless` continua negando `Origin`/`Sec-Fetch-Site: cross-site`.
 - `Budget::DEFAULT` = 1 MiB, 1024 eventos, 64 concorrentes.
 - `MethodProperties::of(&Method)`: fonte única de safe/idempotent/cacheable.
 - `FormMethod`: `IGNORE`, `PUT`, `PUT_PATCH`, `PUT_PATCH_DELETE`; `_method` nunca alcança
@@ -258,7 +260,8 @@ O router não conhece disco, S3, assinatura, quarentena nem antivírus. `storage
 
 1. `#[route(..., auth = public, effect = mutating, csrf = capability("motivo"), ...)]` para upload
    por URL assinada; handler valida token/assinatura/expiração/replay, compara em tempo constante e
-   não aceita path/URL escolhidos pelo request.
+   não aceita path/URL escolhidos pelo request. Rota pública que **emite** ticket sem sessão usa
+   `csrf = stateless("motivo")`; ambas mantêm `Sec-Fetch-Site: cross-site`/`Origin` hostil negados.
 2. `ctx.body_stream()` para gravar/varrer em stream; `BodyTooLarge`/`413` descarta o parcial.
 3. Veredito do antivírus é dado/estado do storage; `pending` não serve bytes e não existe
    `security.*` no router.
@@ -274,7 +277,9 @@ Guia completo e checklist em [`docs/usage/storage.md`](docs/usage/storage.md); d
 
 ## Erros
 
-Envelope HTTP: `code`, `message`, `retryable`. Diagnóstico (`RouteError::envelope()`): acrescenta
+Envelope HTTP: `code`, `message`, `retryable`. Erros de caso de uso usam
+`RouteError::domain(status, ErrorEnvelope)` (status declarado preservado; `reproduce`/`hint` só no
+diagnóstico). Diagnóstico (`RouteError::envelope()`): acrescenta
 `reproduce` e `hint`. Códigos: `unmatched.operation`, `route.invalid_params`,
 `route.manifest_invalid`, `origin.denied`, `csrf.invalid`, `auth.unauthenticated`, `auth.forbidden`,
 `auth.step_up_required`, `auth.enrollment_required`, `auth.review_required`,

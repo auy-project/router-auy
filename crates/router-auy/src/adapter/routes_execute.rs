@@ -82,13 +82,14 @@ impl<S> Routes<S> {
                 reason: "desafio de autenticação inválido",
             });
         }
-        if let Some(origin) = self.canonical_origin
-            && CanonicalOrigin::parse(origin).is_none()
-        {
-            return Err(RouteError::UnsafeManifest {
-                reason: "origem canônica inválida",
-            });
-        }
+        let parsed_canonical = match self.canonical_origin.as_deref() {
+            Some(origin) => Some(CanonicalOrigin::parse(origin).ok_or(
+                RouteError::UnsafeManifest {
+                    reason: "origem canônica inválida",
+                },
+            )?),
+            None => None,
+        };
         if self.canonical_origin.is_none()
             && self.entries.iter().any(|entry| {
                 entry.origins().allowed().is_empty()
@@ -99,12 +100,21 @@ impl<S> Routes<S> {
                 reason: "origem canônica ausente",
             });
         }
+        let canonical_text = parsed_canonical
+            .as_ref()
+            .map(|origin| Arc::<str>::from(origin.as_str()));
+        if self.canonical_slot.set(canonical_text.clone()).is_err() {
+            return Err(RouteError::UnsafeManifest {
+                reason: "origem canônica já inicializada",
+            });
+        }
 
         let registry = Arc::new(RouteRegistry::build(self.entries)?);
         let operations = registry.valid_operations();
-        let security = Arc::new(self.security.to_headers(self.canonical_origin));
+        let security = Arc::new(self.security.to_headers(canonical_text.as_deref()));
 
-        let specials = crate::special::compile(self.specials, &registry, self.canonical_origin)?;
+        let specials =
+            crate::special::compile(self.specials, &registry, canonical_text.as_deref())?;
         let mut router = self.router;
         for (path, asset) in specials {
             if self.matcher.insert(path.path(), ()).is_err() {
@@ -255,10 +265,9 @@ impl<S> Routes<S> {
         // Barra final e origem canônica: redireciona antes de casar a rota, para que a
         // variante nunca exista como segunda representação indexável.
         let matcher = Arc::new(self.matcher);
-        let canonical = self
-            .canonical_origin
+        let canonical = parsed_canonical
             .filter(|_| self.canonical_redirects)
-            .and_then(CanonicalOrigin::parse);
+            .map(Arc::new);
         let response_headers = validate_response_headers(&self.response_headers)?;
         let middleware_preloads = preloads;
         let middleware_origins = cors_origins;
@@ -270,7 +279,7 @@ impl<S> Routes<S> {
                 let methods = Arc::clone(&middleware_methods);
                 let response_headers = Arc::clone(&response_headers);
                 let security = Arc::clone(&middleware_security);
-                let canonical = canonical;
+                let canonical = canonical.clone();
                 async move {
                     let path = request.uri().path();
                     let policy = origins
@@ -292,7 +301,7 @@ impl<S> Routes<S> {
                         .and_then(|_| request.headers().get(header::ORIGIN))
                         .cloned();
                     if let Some(mut response) =
-                        canonical_redirect(&request, &matcher, canonical.as_ref())
+                        canonical_redirect(&request, &matcher, canonical.as_deref())
                     {
                         vary_for_policy(&mut response, policy);
                         let mut response = with_canonical_security(response, Some(&security), None);

@@ -86,6 +86,27 @@ async fn capability_cross_site(_ctx: Ctx<CapabilityCrossSite>) -> RouteResult<Re
     Ok(ok_response("capability"))
 }
 
+struct StatelessCrossSite;
+
+impl Sealed for StatelessCrossSite {}
+
+impl RouteSpec for StatelessCrossSite {
+    const OP: OperationId = OperationId::from_static("auth.stateless_cross_site");
+    const METHOD: Method = Method::POST;
+    const AUTH: AuthRequirement = AuthRequirement::Public;
+    const EFFECT: EffectClass = EffectClass::Mutating;
+    const ORIGINS: OriginPolicy = OriginPolicy::SAME_ORIGIN;
+    const CSRF: CsrfRoute = CsrfRoute::Stateless("ticket anônimo");
+    type Params = ItemParams;
+    type Body = ();
+    type Query = ();
+    type Output = http::Response<Body>;
+}
+
+async fn stateless_cross_site(_ctx: Ctx<StatelessCrossSite>) -> RouteResult<Response> {
+    Ok(ok_response("stateless"))
+}
+
 fn ok_response(body: &'static str) -> Response {
     Response::builder()
         .status(StatusCode::OK)
@@ -145,6 +166,52 @@ async fn cross_site_bearer_grant_skips_fetch_site_and_csrf() {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body_text(response).await, "bearer");
+}
+
+#[tokio::test]
+async fn stateless_route_skips_csrf_without_session_and_still_checks_origin() {
+    let app = Routes::new(())
+        .with_canonical_origin("https://api.example")
+        .mount_raw::<StatelessCrossSite, _, _>(stateless_cross_site)
+        .finish()
+        .expect("app");
+    let allowed = request_with(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/items/1")
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(allowed.status(), StatusCode::OK);
+    assert_eq!(body_text(allowed).await, "stateless");
+
+    let cross_site = request_with(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/items/1")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(cross_site.status(), StatusCode::FORBIDDEN);
+    assert!(body_text(cross_site).await.contains("origin.denied"));
+
+    let denied = request_with(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/items/1")
+            .header(header::ORIGIN, "https://evil.example")
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(body_text(denied).await.contains("origin.denied"));
 }
 
 #[tokio::test]

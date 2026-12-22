@@ -8,6 +8,30 @@ resposta HTTP nunca expõe comando de reprodução, dica de boot nem path cru.
 Códigos de autenticação estáveis: `auth.unauthenticated`, `auth.forbidden`,
 `auth.step_up_required`, `auth.enrollment_required` e `auth.review_required`.
 
+## Erro de domínio
+
+Casos de uso devolvem `RouteError::domain(status, ErrorEnvelope)`:
+
+```rust
+use router_auy::prelude::{ErrorEnvelope, RouteError, StatusCode};
+use std::borrow::Cow;
+
+let error = RouteError::domain(
+    StatusCode::CONFLICT,
+    ErrorEnvelope {
+        code: "storage.state_conflict",
+        message: Cow::Borrowed("conflito de estado"),
+        reproduce: Cow::Borrowed("cargo test -p storage-auy --test contract"),
+        hint: Some(Cow::Borrowed("releia o ETag observado")),
+        retryable: false,
+    },
+);
+```
+
+O status declarado é preservado, `code`/`message`/`retryable` saem no envelope HTTP e
+`reproduce`/`hint` ficam só em `RouteError::envelope()` (diagnóstico). O handler não monta JSON
+paralelo ao contrato.
+
 ## Status canônicos
 
 | Situação | Status |

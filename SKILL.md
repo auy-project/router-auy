@@ -6,7 +6,7 @@ description: >
   budgeted middleware, deterministic error envelopes, and canonical asset versions.
   Load when writing, reviewing, or migrating router-auy code.
 category: rust
-version: "0.4.0"
+version: "0.5.0"
 tags: [rust, axum, routing, cache, assets, storage]
 license: "MIT OR Apache-2.0"
 ---
@@ -14,7 +14,7 @@ license: "MIT OR Apache-2.0"
 # router-auy — uso correto
 
 Use quando escrever, revisar ou migrar código Rust que declara rotas com `router-auy`. O alvo é
-código que compila contra a API real de `0.4.0` e preserva o modelo de manifesto fechado.
+código que compila contra a API real de `0.5.0` e preserva o modelo de manifesto fechado.
 
 ## Autoridade
 
@@ -22,10 +22,10 @@ código que compila contra a API real de `0.4.0` e preserva o modelo de manifest
 autoral e nunca normativa. Em conflito, `MODULE.md` e o rustdoc vencem. O único sinal de prontidão é
 `./tools/verify.sh` (`--json` imprime o catálogo; `--strict` promove `not_run` a falha).
 
-`0.2.0`, `0.2.1` e `0.3.0` estão publicadas; `0.4.0` é esta árvore e adiciona a autorização
+`0.2.0`, `0.2.1`, `0.3.0` e `0.4.0` estão publicadas; `0.5.0` é esta árvore e adiciona a origem canônica com dono, erros de domínio, CSRF stateless e a autorização
 assíncrona, cookies de auth e a superfície de storage/capabilities. A quebra com `0.1.0` veio em
-`0.2.0`; em `0.4.0`, `Sec-Fetch-Site` e CSRF seguem o mecanismo verificado e `CsrfRoute` é
-`non_exhaustive` com `Capability`. `get_route!`, `route!` e `params!` não existem. `mount` e
+`0.2.0`; em `0.5.0`, `Sec-Fetch-Site` e CSRF seguem o mecanismo verificado e `CsrfRoute` é
+`non_exhaustive` com `Capability` e `Stateless`. `get_route!`, `route!` e `params!` não existem. `mount` e
 `mount_raw` existem apenas como costuras `doc(hidden)` da macro e de testes. Declare só
 `router-auy` no consumidor: `router-auy-macros` é companion interno.
 
@@ -280,6 +280,10 @@ struct UploadParams { token: String }
 - `csrf = capability("motivo")`: sem cookie de sessão, `auth = public`, motivo escrito; `origins`
   opcional sem `Origin`, obrigatória quando o cliente manda `Origin`. O handler valida assinatura,
   escopo, expiração e replay; o router não é autoridade da capability.
+- `csrf = stateless("motivo")`: rota pública sem cookie que **emite** ticket; dispensa CSRF e
+  `Origin` ausente, mas mantém `Sec-Fetch-Site: cross-site` e allowlist de origem fechados.
+- `RouteError::domain(status, ErrorEnvelope)`: erro de caso de uso com status e envelope canônico,
+  sem `reproduce`/`hint` no HTTP.
 - `Ctx::body_stream()` grava/varre em stream; ultrapassar `BUDGET.body_bytes` devolve
   `RouteError::BodyTooLarge` (`413`) e encerra o stream. Arquivo parcial não é publicado.
 - O antivírus é porta do storage; o veredito é dado. `pending` não serve bytes; o router não tem

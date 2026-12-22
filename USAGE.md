@@ -1,13 +1,13 @@
 # router-auy — guia de uso
 
 `router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a requisição e o registry é fechado antes do efeito.
-`0.2.0`, `0.2.1` e `0.3.0` estão publicadas; `0.4.0` é esta árvore (tag `v0.4.0`, upload pelo job de tag do CI) e adiciona a autorização assíncrona, cookies de auth e a superfície de storage/capabilities descrita abaixo.
+`0.2.0`, `0.2.1`, `0.3.0` e `0.4.0` estão publicadas; `0.5.0` é esta árvore (tag `v0.5.0`, upload pelo job de tag do CI) e adiciona origem canônica com dono, erros de domínio e CSRF stateless.
 
 ## Instalar
 
 ```toml
 [dependencies]
-router-auy = "0.4.0"
+router-auy = "0.5.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -94,7 +94,7 @@ struct Comment { id: u64, comment_id: u64 }
 | `cors_credentials = bool` | `false` | `Access-Control-Allow-Credentials` |
 | `cors_expose = ["header", ...]` | vazio | `Access-Control-Expose-Headers` |
 | `cors_allow_headers = ["header", ...]` | vazio | allowlist de `Access-Control-Request-Headers` no preflight |
-| `csrf = exempt("motivo")\|capability("motivo")` | herda | isenção nomeada ou rota de capability pública sem sessão |
+| `csrf = exempt("motivo")\|capability("motivo")\|stateless("motivo")` | herda | isenção nomeada, rota de capability pública ou rota pública sem cookie sem CSRF/Origin ausente |
 | `referrer_policy = strict_origin_when_cross_origin\|no_referrer\|same_origin` | `strict_origin_when_cross_origin` | `Referrer-Policy` da rota |
 | `corp = same_origin\|same_site\|cross_origin` | default do app | override de `Cross-Origin-Resource-Policy` da rota |
 
@@ -228,7 +228,7 @@ scope! {
 | `with_authorizer(Arc<dyn Authorizer>)` | porta de autorização |
 | `with_auth_challenge(&'static str)` | `WWW-Authenticate` das respostas `401` |
 | `with_csrf(CsrfConfig)` | política de CSRF |
-| `with_canonical_origin(&'static str)` | origem pública do app |
+| `with_canonical_origin(impl Into<Arc<str>>)` | origem pública do app; normalizada no `finish()` |
 | `with_canonical_redirects()` | `308` quando `Host` diverge da origem |
 | `with_nonce_source(Arc<dyn NonceSource>)` | nonce de CSP por resposta |
 | `with_confirmation(Arc<dyn ConfirmationLedger>)` | ledger de efeitos consequentes |
@@ -467,11 +467,12 @@ de origem e limites continuam os do dispatch HTTP. Guia em
 ## Erros
 
 Envelope HTTP `{code, message, retryable?}` sem `reproduce`/dica/path cru; diagnóstico por
-`RouteError::envelope()`. Status e regras por situação em [`docs/usage/errors.md`](docs/usage/errors.md).
+`RouteError::envelope()`. Erros de domínio usam `RouteError::domain(status, ErrorEnvelope)`; status e
+regras em [`docs/usage/errors.md`](docs/usage/errors.md).
 
 ## Não fazer
 
-- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.4.0. `mount`/`mount_raw` existem só
+- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.5.0. `mount`/`mount_raw` existem só
   como costuras internas.
 - Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para
   `link`/`Redirect`.

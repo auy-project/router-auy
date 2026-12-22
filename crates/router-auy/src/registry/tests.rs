@@ -190,6 +190,38 @@ spec_variant!(
     CSRF: CsrfRoute = CsrfRoute::Capability("upload assinado")
 );
 
+struct StatelessNoOrigins;
+
+impl crate::contract::sealed::Sealed for StatelessNoOrigins {}
+
+impl RouteSpec for StatelessNoOrigins {
+    const OP: OperationId = OperationId::from_static("StatelessNoOrigins");
+    const METHOD: Method = Method::POST;
+    const AUTH: AuthRequirement = AuthRequirement::Public;
+    const EFFECT: EffectClass = EffectClass::Mutating;
+    const CSRF: CsrfRoute = CsrfRoute::Stateless("ticket anônimo");
+    type Params = TestParams;
+    type Body = ();
+    type Query = ();
+    type Output = http::Response<http_body_util::Empty<bytes::Bytes>>;
+}
+
+struct StatelessAuthenticated;
+
+impl crate::contract::sealed::Sealed for StatelessAuthenticated {}
+
+impl RouteSpec for StatelessAuthenticated {
+    const OP: OperationId = OperationId::from_static("StatelessAuthenticated");
+    const METHOD: Method = Method::POST;
+    const AUTH: AuthRequirement = AuthRequirement::Authenticated;
+    const EFFECT: EffectClass = EffectClass::Mutating;
+    const CSRF: CsrfRoute = CsrfRoute::Stateless("ticket anônimo");
+    type Params = TestParams;
+    type Body = ();
+    type Query = ();
+    type Output = http::Response<http_body_util::Empty<bytes::Bytes>>;
+}
+
 struct CapabilityAuthenticated;
 
 impl crate::contract::sealed::Sealed for CapabilityAuthenticated {}
@@ -282,6 +314,19 @@ fn csrf_capability_requires_public_auth_without_origin_allowlist() {
     assert!(validate_entry(&entry).is_ok());
     assert!(matches!(
         spec_error::<CapabilityAuthenticated>(),
+        RouteError::PolicyMismatch { .. }
+    ));
+}
+
+#[test]
+fn csrf_stateless_requires_public_auth_without_session_cookie() {
+    let entry = RouteEntry::from_spec::<StatelessNoOrigins>().expect("entry");
+    assert!(entry.csrf().is_stateless());
+    assert!(entry.csrf().skips_csrf());
+    assert!(!entry.csrf().is_capability());
+    assert!(validate_entry(&entry).is_ok());
+    assert!(matches!(
+        spec_error::<StatelessAuthenticated>(),
         RouteError::PolicyMismatch { .. }
     ));
 }

@@ -4,7 +4,7 @@
 > requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino
 > ou autoridade. O router não conhece storage, disco, S3, assinatura de URL nem antivírus.
 
-Versão `0.4.0` (tag `v0.4.0`, upload pelo job de tag do CI); `0.2.0`, `0.2.1` e `0.3.0` estão publicadas no crates.io.
+Versão `0.5.0` (tag `v0.5.0`, upload pelo job de tag do CI); `0.2.0`, `0.2.1`, `0.3.0` e `0.4.0` estão publicadas no crates.io.
 Rust 1.92+ (edition 2024). O consumidor declara só `router-auy`; `router-auy-macros` é companion
 interno com parser/codegen. Contrato canônico: [`MODULE.md`](MODULE.md). Em conflito, `MODULE.md`
 vence.
@@ -56,7 +56,8 @@ vence.
 - Opções de `#[route]`: `handler`, `middleware`, `auth`, `effect`, `body`, `query`, `output`,
   `body_decoder`, `budget`, `timeout`, `cache`, `last_modified`, `handler_cache`, `head_static`,
   `content_type`, `vary`, `cookie`, `cookies`, `form_method`, `csp`, `preload`, `indexable`,
-  `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`, `csrf`, `referrer_policy`,
+  `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`, `csrf`
+  (`exempt|capability|stateless`), `referrer_policy`,
   `corp`.
 - Defaults: `Budget` de 1 MiB/1024 eventos/64 concorrentes, `Csp::STRICT`, `content_type`
   `application/json`, `OriginPolicy::SAME_ORIGIN`, nenhum cookie, `FormMethod::IGNORE`,
@@ -75,10 +76,13 @@ vence.
   Preflight não concede origem a método não registrado nem a header fora da allowlist; não há
   reflexo de `Access-Control-Request-Headers` (mudança de `0.3.0`). `Vary` cobre `Origin` e os
   `Access-Control-Request-*`.
-- `CsrfRoute::{Inherit, Exempt("motivo"), Capability("motivo")}`; `CsrfRoute` é `non_exhaustive`.
-  `Exempt` exige motivo, allowlist de origem e nenhum cookie de sessão. `Capability` exige motivo,
-  `auth = public` e nenhum cookie de sessão; `origins` é opcional sem `Origin`, e `Origin` presente
-  precisa estar na allowlist. Assinatura/expiração/replay da capability são do handler/storage.
+- `CsrfRoute::{Inherit, Exempt("motivo"), Capability("motivo"), Stateless("motivo")}`; `CsrfRoute`
+  é `non_exhaustive`. `Exempt` exige motivo, allowlist de origem e nenhum cookie de sessão.
+  `Capability` exige motivo, `auth = public` e nenhum cookie de sessão; `origins` é opcional sem
+  `Origin`, e `Origin` presente precisa estar na allowlist. `Stateless` exige motivo, `auth =
+  public` e nenhum cookie, dispensa CSRF e `Origin` ausente, mas continua negando
+  `Sec-Fetch-Site: cross-site` e `Origin` fora da allowlist. Assinatura/expiração/replay da
+  capability são do handler/storage.
 - `referrer_policy = strict_origin_when_cross_origin|no_referrer|same_origin` e
   `corp = same_origin|same_site|cross_origin` são política da rota, valem para sucesso e erro e
   vencem o handler. `SecurityHeaders::{cross_origin_resource_policy, cross_origin_opener_policy}`
@@ -123,7 +127,9 @@ vence.
   `agent_events()` do mesmo registry; operação entra conforme política de origem, não por lista
   paralela.
 - Envelope HTTP: `code`, `message`, `retryable?`; sem `reproduce`, dica de boot ou path cru.
-  Diagnóstico por `RouteError::envelope()`.
+  Diagnóstico por `RouteError::envelope()`. Erros de caso de uso usam
+  `RouteError::domain(status, ErrorEnvelope)`, preservando status/código/mensagem/retryable e
+  mantendo `reproduce`/`hint` fora do HTTP.
 - Features: `default = ["axum-adapter", "serve"]`; `multipart` opt-in; `--no-default-features`
   mantém o contrato puro, sem adaptador, macros, `Ctx` ou `serve`.
 - Gate local: `./tools/verify.sh` (`--json`, `--strict`); `--strict` não é selo de pronto.

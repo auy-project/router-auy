@@ -162,6 +162,18 @@ fn parses_response_policy_options() {
 }
 
 #[test]
+fn parses_stateless_csrf_option() {
+    let parsed = syn::parse_str::<super::RouteArgs>(
+        "POST, \"/uploads\", \"uploads.create\", csrf = stateless(\"ticket anônimo\")",
+    )
+    .expect("csrf stateless deve ser aceito");
+    assert!(matches!(
+        parsed.csrf,
+        Some(super::CsrfOption::Stateless(reason)) if reason.value() == "ticket anônimo"
+    ));
+}
+
+#[test]
 fn parses_inline_csp_option() {
     let parsed = syn::parse_str::<super::RouteArgs>("GET, \"/lab\", \"lab.csp\", csp = inline")
         .expect("csp inline deve ser aceito");

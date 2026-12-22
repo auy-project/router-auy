@@ -115,10 +115,10 @@ invariants:
     oracle: derived
     counterexample: "Authorization: Bearer forjado no header dispensa CSRF, ou decide() não entrega o contexto ao handler."
   - id: route.csrf.mechanism
-    rule: "`Sec-Fetch-Site: cross-site` e CSRF decidem pelo `AuthMechanism` verificado: `Session` e rotas públicas com cookie continuam exigindo; `Bearer`/`Capability` só dispensam quando o `Grant` vem do `Authorizer` ou a rota declara capability; `Origin` fora da allowlist continua negado."
-    test: cross_site_session_is_denied_after_authorization, cross_site_bearer_grant_skips_fetch_site_and_csrf, cross_site_capability_route_skips_fetch_site_and_csrf
+    rule: "`Sec-Fetch-Site: cross-site` e CSRF decidem pelo `AuthMechanism` verificado: `Session` e rotas públicas com cookie continuam exigindo; `Bearer`/`Capability` só dispensam quando o `Grant` vem do `Authorizer` ou a rota declara capability; `Stateless` é pública sem cookie, dispensa CSRF e `Origin` ausente, mas `Sec-Fetch-Site: cross-site` e `Origin` fora da allowlist continuam negados."
+    test: cross_site_session_is_denied_after_authorization, cross_site_bearer_grant_skips_fetch_site_and_csrf, cross_site_capability_route_skips_fetch_site_and_csrf, stateless_route_skips_csrf_without_session_and_still_checks_origin
     oracle: derived
-    counterexample: "`Authorization: Bearer` forjado, ou POST público cross-site sem Origin/CSRF header, atravessa o gate; sessão cross-site escapa do `Sec-Fetch-Site`."
+    counterexample: "`Authorization: Bearer` forjado, ou POST público cross-site sem Origin/CSRF header, atravessa o gate; sessão cross-site ou stateless cross-site escapa do `Sec-Fetch-Site`."
   - id: route.auth.step_up
     rule: "StepUp/Enrollment/Review do authorizer viram 403 com code auth.step_up_required/auth.enrollment_required/auth.review_required e nunca executam o handler."
     test: step_up_decision_has_stable_error_code_and_never_reaches_handler
@@ -135,10 +135,10 @@ invariants:
     oracle: derived
     counterexample: "RouteSpec com AUTH=Public, sem max-age e sem Last-Modified, passa no boot."
   - id: route.csrf.exempt
-    rule: "Isenção de CSRF é nomeada: `Exempt` exige motivo e allowlist de origem; `Capability` exige motivo, `auth = public` e nenhum cookie de sessão; ambas nunca valem com cookie de sessão."
-    test: csrf_exemption_refuses_session_cookie, csrf_capability_requires_public_auth_without_origin_allowlist
+    rule: "Isenção de CSRF é nomeada: `Exempt` exige motivo e allowlist de origem; `Capability` e `Stateless` exigem motivo, `auth = public` e nenhum cookie de sessão; `Exempt`/`Capability`/`Stateless` nunca valem com cookie de sessão."
+    test: csrf_exemption_refuses_session_cookie, csrf_capability_requires_public_auth_without_origin_allowlist, csrf_stateless_requires_public_auth_without_session_cookie
     oracle: derived
-    counterexample: "Rota com cookie de sessão e isenção de CSRF sem motivo nem origem aceita POST cross-origin; capability com `auth = authenticated` sobe no boot."
+    counterexample: "Rota com cookie de sessão e isenção de CSRF sem motivo nem origem aceita POST cross-origin; capability ou stateless com `auth = authenticated` sobe no boot."
   - id: route.test_name
     rule: "O nome de teste deriva do id da operação e ids que colidam depois da sanitização são recusados no registry."
     test: colliding_test_names_are_rejected
@@ -339,6 +339,11 @@ invariants:
     test: non_utf8_origin_is_denied_by_the_gate
     oracle: derived
     counterexample: "Origin com bytes inválidos passa pelo gate e chega ao handler."
+  - id: route.origin.owned
+    rule: "`with_canonical_origin` aceita `&'static str`, `String` ou `Arc<str>`; `finish()` normaliza esquema/host/porta padrão e recusa path ou host ambíguo uma única vez."
+    test: canonical_origin_owned_normalizes_scheme_host_and_default_port_at_finish, canonical_origin_rejects_path_and_lookalike_host
+    oracle: derived
+    counterexample: "Origem `String` vinda de configuração exige `Box::leak` ou não aplica HSTS/redirect após normalização."
   - id: route.bearer.verified_only
     rule: "Sintaxe Authorization: Bearer não dispensa CSRF; só Authorization::bearer devolvido pelo Authorizer vira Grant verificado e muda a exigência."
     test: bearer_header_is_not_authority_evidence, async_bearer_grant_skips_csrf_and_reaches_handler_with_context
@@ -365,10 +370,10 @@ invariants:
     oracle: derived
     counterexample: "`strict-dynamic` ignora `'self'`, e nonce em `style-src` bloqueia atributos `style` de scripts legados."
   - id: route.error.http_redacted
-    rule: "Envelope HTTP não expõe reproduce, hints de boot nem path cru de request; envelope de diagnóstico pode mantê-los."
-    test: http_envelope_does_not_leak_diagnostics_or_path
+    rule: "Envelope HTTP não expõe reproduce, hints de boot nem path cru de request; `RouteError::domain(status, ErrorEnvelope)` preserva code/message/status/retryable e o envelope de diagnóstico pode manter reproduce/hint."
+    test: http_envelope_does_not_leak_diagnostics_or_path, domain_error_uses_declared_status_and_redacts_http_diagnostics
     oracle: derived
-    counterexample: "Resposta 404 contém cargo test interno ou 405 ecoa path arbitrário."
+    counterexample: "Resposta 404 contém cargo test interno, 405 ecoa path arbitrário ou erro de domínio vaza reproduce/hint no HTTP."
   - id: route.body.status_canonical
     rule: "Corpo acima do limite é 413 não retryable; mídia não suportada é 415; sintaxe inválida é InvalidRequest."
     test: declared_body_maps_media_size_and_syntax
@@ -433,7 +438,7 @@ Adaptador verificável do contrato AIOA sobre `axum`/`matchit`: operação nomea
 
 ## Estado de publicação
 
-- `0.1.0` é base histórica não publicada; `0.2.0` e `0.2.1` foram publicadas no crates.io em 2026-12-21 (superfície v2 e consumo sem `axum`); `0.3.0` foi publicada em 2026-12-22 (storage/capabilities e CORS allowlist); `0.4.0` é esta árvore (tag `v0.4.0`, upload pelo job de tag do CI) e adiciona autorização assíncrona com grant contextual, CSRF de formulário e cookies de auth. Grafo folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`; o companion `router-auy-macros 0.4.0` precisa estar no registry antes da superfície, então `pkg.check`/`pkg.dry_run` ficam `not_run` até publicar o companion; procedimento em [`docs/ops/README.md`](docs/ops/README.md). Evidência do medido e do não medido em [`docs/evidence/README.md`](docs/evidence/README.md).
+- `0.1.0` é base histórica não publicada; `0.2.0` e `0.2.1` foram publicadas no crates.io em 2026-12-21 (superfície v2 e consumo sem `axum`); `0.3.0` foi publicada em 2026-12-22 (storage/capabilities e CORS allowlist); `0.4.0` foi publicada em 2026-12-22 (autorização assíncrona com grant contextual, CSRF de formulário e cookies de auth); `0.5.0` é esta árvore (tag `v0.5.0`, upload pelo job de tag do CI) e adiciona origem canônica com dono, erros de domínio e CSRF stateless. Grafo folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`; o companion `router-auy-macros 0.5.0` precisa estar no registry antes da superfície, então `pkg.check`/`pkg.dry_run` ficam `not_run` até publicar o companion; procedimento em [`docs/ops/README.md`](docs/ops/README.md). Evidência do medido e do não medido em [`docs/evidence/README.md`](docs/evidence/README.md).
 
 ## Contratos: origem e posse
 - `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido); `CacheClass` continua nomeado no crate de origem; `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto (não é superfície pública) e `diagnostic::Code::try_new` valida códigos só no teste de `error.rs` e também não é reexportado. Próprios do router: `RouteSpec`, `RouteRegistry`, `RouteEntry`, `OperationId`, `PathParams`, `sealed::Sealed`, `Routes`, `App`, `Ctx`, `RouteResult`, `ResponsePolicy`, `CookiePolicy`, `Csp`, `CachePlan`, `ETag`, `Authorizer`, `CsrfConfig`, `RateLimiter`, `NonceSource`, `ConfirmationLedger`, `EffectRequest`/`EffectDecision`, `Asset`/`AssetKey`/`AssetSource`/`AssetVersion`, `Redirect`, `Teapot` e `SpecialFile` — são decisão de rota, autoridade por requisição e projeção `axum`, que não existem em `commons_auy`; só a política de cache reutilizável (`Visibility`/`CacheClass`) foi absorvida.

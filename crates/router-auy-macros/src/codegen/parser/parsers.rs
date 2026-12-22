@@ -287,7 +287,7 @@ pub(super) fn parse_csrf(input: ParseStream<'_>) -> Result<CsrfOption> {
     let Expr::Call(ExprCall { func, args, .. }) = &expression else {
         return Err(Error::new(
             expression.span(),
-            "csrf inválido; use `exempt(\"motivo\")` ou `capability(\"motivo\")`",
+            "csrf inválido; use `exempt(\"motivo\")`, `capability(\"motivo\")` ou `stateless(\"motivo\")`",
         ));
     };
     let name = ident_name(func)?.to_ascii_lowercase();
@@ -306,9 +306,10 @@ pub(super) fn parse_csrf(input: ParseStream<'_>) -> Result<CsrfOption> {
     match name.as_str() {
         "exempt" => Ok(CsrfOption::Exempt(reason)),
         "capability" => Ok(CsrfOption::Capability(reason)),
+        "stateless" => Ok(CsrfOption::Stateless(reason)),
         _ => Err(Error::new(
             expression.span(),
-            "csrf inválido; use `exempt(\"motivo\")` ou `capability(\"motivo\")`",
+            "csrf inválido; use `exempt(\"motivo\")`, `capability(\"motivo\")` ou `stateless(\"motivo\")`",
         )),
     }
 }

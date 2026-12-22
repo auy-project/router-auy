@@ -51,7 +51,7 @@ pub use router_auy_macros::{app, middleware, route, scope};
 pub mod prelude {
     pub use crate::adapter::{App, Body, BodyStream, Ctx, Request, Response, RouteResult, Routes};
     pub use crate::contract::{BodyDecoder, BodyFuture, RequestBody};
-    pub use crate::error::RouteError;
+    pub use crate::error::{ErrorEnvelope, RouteError};
     pub use crate::response;
     pub use bytes::Bytes;
     pub use http::request::Parts;

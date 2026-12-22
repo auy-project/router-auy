@@ -4,13 +4,13 @@
 
 Roteamento seguro e tipado sobre `axum`: a macro declara a operação, `Ctx<R>` atende a requisição e o registry é fechado antes do efeito. Nenhum texto de request escolhe verbo, destino ou autoridade.
 
-`0.2.0`, `0.2.1` e `0.3.0` estão publicados no crates.io; esta árvore é `0.4.0` (tag `v0.4.0`, upload pelo job de tag do CI). A superfície é `#[route]`, `#[middleware]`, `#[app]` e `scope!`; Rust 1.92+, edition 2024.
+`0.2.0`, `0.2.1`, `0.3.0` e `0.4.0` estão publicados no crates.io; esta árvore é `0.5.0` (tag `v0.5.0`, upload pelo job de tag do CI). A superfície é `#[route]`, `#[middleware]`, `#[app]` e `scope!`; Rust 1.92+, edition 2024.
 
 ## Instalar
 
 ```toml
 [dependencies]
-router-auy = "0.4.0"
+router-auy = "0.5.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -46,7 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## Garantias e documentação
 
 - Operação nomeada e path fechado; autoridade, CSRF, origem, IP, orçamento, cache e headers são derivados da política da rota e checados antes do handler.
-- `auth`, `csrf = exempt|capability`, `cookies`, `referrer_policy`/`corp` por rota e `Surface` para agentes (tools, WebMCP e eventos AG-UI) vivem no mesmo registry fechado.
+- `auth`, `csrf = exempt|capability|stateless`, `cookies`, `referrer_policy`/`corp` por rota e `Surface` para agentes (tools, WebMCP e eventos AG-UI) vivem no mesmo registry fechado.
 - Storage, URL assinada e stream usam `csrf = capability`, `Ctx::body_stream()`, `untrusted::*` e os helpers condicionais/range de `policy`; o router não conhece disco nem S3.
 - Guia de uso: [`USAGE.md`](https://github.com/auy-project/router-auy/blob/main/USAGE.md) · storage: [`docs/usage/storage.md`](https://github.com/auy-project/router-auy/blob/main/docs/usage/storage.md) · contrato: [`MODULE.md`](https://github.com/auy-project/router-auy/blob/main/MODULE.md).
 - Histórico: [`CHANGELOG.md`](https://github.com/auy-project/router-auy/blob/main/CHANGELOG.md) · decisões: [`docs/adr/`](https://github.com/auy-project/router-auy/tree/main/docs/adr) · agentes: [`SKILL.md`](https://github.com/auy-project/router-auy/blob/main/SKILL.md).

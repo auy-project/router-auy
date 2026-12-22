@@ -10,7 +10,7 @@ pub(crate) const ROUTE_OPTIONS: &str = "handler = path, middleware = [path, ...]
      preload = [\"path\", ...], indexable = bool, origins = [\"https://...\", ...], \
      cors_credentials = bool, cors_expose = [\"header\", ...], \
      cors_allow_headers = [\"header\", ...], csp = strict|same_origin|inline|CAMINHO, \
-     csrf = exempt(\"motivo\")|capability(\"motivo\"), \
+     csrf = exempt(\"motivo\")|capability(\"motivo\")|stateless(\"motivo\"), \
      referrer_policy = strict_origin_when_cross_origin|no_referrer|same_origin, \
      corp = same_origin|same_site|cross_origin, \
      budget = (bytes, events, concurrent), timeout = seconds, body = TYPE, query = TYPE, output = TYPE, \
@@ -71,6 +71,7 @@ pub(crate) enum CookieOption {
 pub(crate) enum CsrfOption {
     Exempt(LitStr),
     Capability(LitStr),
+    Stateless(LitStr),
 }
 
 #[derive(Clone, Copy)]

@@ -293,15 +293,19 @@ pub enum CsrfRoute {
     Exempt(&'static str),
     /// Rota de capability: bearer no path, sem sessão, com origem declarada.
     Capability(&'static str),
+    /// Rota pública sem sessão nem cookie de autoridade ambiente (ex.: ticket anônimo).
+    Stateless(&'static str),
 }
 
 impl CsrfRoute {
-    /// Motivo declarado, quando isento ou capability.
+    /// Motivo declarado, quando isento, capability ou stateless.
     #[must_use]
     pub const fn reason(self) -> Option<&'static str> {
         match self {
             Self::Inherit => None,
-            Self::Exempt(reason) | Self::Capability(reason) => Some(reason),
+            Self::Exempt(reason) | Self::Capability(reason) | Self::Stateless(reason) => {
+                Some(reason)
+            }
         }
     }
 
@@ -317,9 +321,15 @@ impl CsrfRoute {
         matches!(self, Self::Capability(_))
     }
 
+    /// Se a operação é pública sem sessão/cookie de autoridade ambiente.
+    #[must_use]
+    pub const fn is_stateless(self) -> bool {
+        matches!(self, Self::Stateless(_))
+    }
+
     /// Se a operação dispensa a validação de CSRF.
     #[must_use]
     pub const fn skips_csrf(self) -> bool {
-        self.is_exempt() || self.is_capability()
+        self.is_exempt() || self.is_capability() || self.is_stateless()
     }
 }
