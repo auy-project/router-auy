@@ -6,15 +6,15 @@ description: >
   budgeted middleware, deterministic error envelopes, and canonical asset versions.
   Load when writing, reviewing, or migrating router-auy code.
 category: rust
-version: "0.2.1"
-tags: [rust, axum, routing, cache, assets]
+version: "0.3.0"
+tags: [rust, axum, routing, cache, assets, storage]
 license: "MIT OR Apache-2.0"
 ---
 
 # router-auy — uso correto
 
 Use quando escrever, revisar ou migrar código Rust que declara rotas com `router-auy`. O alvo é
-código que compila contra a API real de `0.2.1` e preserva o modelo de manifesto fechado.
+código que compila contra a API real de `0.3.0` e preserva o modelo de manifesto fechado.
 
 ## Autoridade
 
@@ -22,8 +22,10 @@ código que compila contra a API real de `0.2.1` e preserva o modelo de manifest
 autoral e nunca normativa. Em conflito, `MODULE.md` e o rustdoc vencem. O único sinal de prontidão é
 `./tools/verify.sh` (`--json` imprime o catálogo; `--strict` promove `not_run` a falha).
 
-`0.2.1` não foi publicada; a quebra com `0.1.0` veio em `0.2.0`. `get_route!`, `route!` e `params!` não existem.
-`mount` e `mount_raw` existem apenas como costuras `doc(hidden)` da macro e de testes. Declare só
+`0.2.0` e `0.2.1` estão publicadas; `0.3.0` prepara a superfície de storage/capabilities. A quebra
+com `0.1.0` veio em `0.2.0`; em `0.3.0` o preflight CORS exige allowlist e `CsrfRoute` fica
+`non_exhaustive` com `Capability`. `get_route!`, `route!` e `params!` não existem. `mount` e
+`mount_raw` existem apenas como costuras `doc(hidden)` da macro e de testes. Declare só
 `router-auy` no consumidor: `router-auy-macros` é companion interno.
 
 ## Objetivos
@@ -34,9 +36,15 @@ autoral e nunca normativa. Em conflito, `MODULE.md` e o rustdoc vencem. O único
 - Declarar `body`, `query` e `output` para decodificar antes do efeito e projetar a resposta.
 - Manter autoridade, CSRF, headers canônicos e orçamento fora do opt-out do chamador.
 - Configurar com `with:` antes de qualquer mount e middleware na ordem declarada.
-- Gerar `AssetVersion` no router; nunca escrever `?v=` à mão.
+- Gerar `AssetVersion` no router; nunca escrever `?v=` à mão; reutilizar SHA-256 do upload com
+  `AssetVersion::from_digest`.
+- Manter storage, assinatura de URL, antivírus e aprovação fora do router; o router dá política,
+  stream, range/condicional e entrega de conteúdo não confiável.
+- Declarar CORS por allowlist (`cors_allow_headers`) e política de rota (`referrer_policy`, `corp`)
+  em superfícies de conteúdo/URL assinada.
 - Verificar com testes, fixtures de UI, clippy e `verify.sh`.
-- Manter todo arquivo editável em até 500 linhas, testes e documentos inclusive.
+- Manter todo arquivo editável em até 500 linhas, testes e documentos inclusive; aprofundar em
+  `docs/usage/*.md` em vez de inflar `USAGE.md`.
 
 ## Não objetivos
 
@@ -70,19 +78,40 @@ registro.
     `src/adapter/mod.rs`, `tests/v2_surface.rs` e `USAGE.md`. Nunca invente helper.
 12. Opções de resposta pertencem a `#[route]`: `cache`, `last_modified`, `handler_cache`,
     `head_static`, `content_type`, `vary`, `cookie = session("name")`, `form_method`, `csp`,
-    `preload`, `indexable`, `origins`, `cors_credentials`, `cors_expose`, `budget`, `timeout`.
+    `preload`, `indexable`, `origins`, `cors_credentials`, `cors_expose`, `cors_allow_headers`,
+    `csrf = exempt("motivo")|capability("motivo")`, `referrer_policy`, `corp`, `budget`,
+    `timeout`.
 13. Estado do app: `ctx.state::<S>()`; tipo divergente devolve `None`. Sem extractor paralelo ou
     singleton global.
 14. `Forwarded` vem antes de `X-Forwarded-For`, da direita para a esquerda, só atrás de proxy
     confiável. `X-Forwarded-Host`/`Proto` nunca são usados; origem canônica é configuração.
-15. CORS vem de `OriginPolicy` (`origins = [...]`, `cors_credentials`, `cors_expose`). Preflight de
-    método não registrado mantém `204` e `Allow`, sem conceder origem.
+15. CORS vem de `OriginPolicy` (`origins`, `cors_credentials`, `cors_expose`,
+    `cors_allow_headers`). Preflight de método não registrado ou de header fora da allowlist não
+    recebe grant (`Access-Control-Allow-Origin`/`Methods`/`Headers`); `Vary` cobre `Origin` e os
+    `Access-Control-Request-*`.
 16. Headers do consumidor: `Routes::with_response_headers([...])` antes do mount. Par inválido ou
     tentativa de trocar o baseline falha no boot; `entry().or_insert()` preserva handler e política.
 17. `CachePlan` tem campos fechados. Sem hash, `public` limita a 86400 s. `CachePlan::asset(v)` é o
     preset de 1 ano imutável; a macro recusa prazo maior em compile time.
 18. URL de asset precisa de `?v=` exatamente igual a `Asset::version()`; ausente ou divergente é
-    `404`, nunca downgrade silencioso.
+    `404`, nunca downgrade silencioso. `AssetVersion::from_digest(&sha256)` reutiliza o hash do
+    upload; `asset::versioned_cache(version, uri)` devolve o cache imutável só quando `?v=` casa.
+19. `CsrfRoute::Capability("motivo")` exige `auth = public`, motivo não vazio e nenhum cookie de
+    sessão; não exige allowlist de origem quando o cliente não envia `Origin`, mas `Origin`
+    presente precisa estar na allowlist. Signature/expiração/replay são do handler/storage; a rota
+    é pública e a capability não é autorização de terceiros.
+20. `referrer_policy = no_referrer|same_origin|strict_origin_when_cross_origin` e
+    `corp = same_origin|same_site|cross_origin` valem para sucesso e erro da rota e vencem o
+    handler; `SecurityHeaders` global usa `cross_origin_resource_policy`/`cross_origin_opener_policy`.
+21. `Ctx::body_stream()` devolve `BodyStream`; cada frame conta contra `BUDGET.body_bytes` e o
+    excesso vira `RouteError::BodyTooLarge`/`413`, encerrando o stream. `DefaultBodyLimit` continua
+    antes da extração.
+22. Conteúdo de usuário só sai por `untrusted_file`, `Untrusted::response`/`apply_headers` ou
+    `serve_untrusted_stream`; HTML/SVG/JavaScript não têm variante. Em `206`/`304`/`416`, aplique
+    `Untrusted::headers`/`apply_headers` e mantenha `Repr-Digest` da representação completa.
+23. Download de storage usa `evaluate_conditional_representation`, `evaluate_range`, `ByteRange` e
+    `unsatisfiable_content_range` de `router_auy::policy`; não reimplemente `304`/`412`/`206`/`416`.
+    Com `handler_cache`, erro/redirect sai com `Cache-Control: no-store`.
 
 ## Rota mínima
 
@@ -214,6 +243,39 @@ em outra. `HEAD` executa o handler e descarta o corpo; `head_static` só para as
 Com `handler_cache` e representação selada, use `asset.document_response(ctx.method(),
 ctx.headers())` em vez de montar `ETag`/`304`/`HEAD` à mão.
 
+## Storage, capabilities e conteúdo em stream
+
+O router não implementa storage. Para upload assinado, declare capability pública e limites:
+
+```rust
+#[route(PUT, "/files/:token", "storage.upload", auth = public, effect = mutating,
+        csrf = capability("URL assinada"), origins = ["https://app.example"],
+        cors_allow_headers = ["content-type"], referrer_policy = no_referrer,
+        corp = cross_origin, budget = (1_073_741_889, 1_024, 4))]
+struct UploadParams;
+```
+
+- `csrf = capability("motivo")`: sem cookie de sessão, `auth = public`, motivo escrito; `origins`
+  opcional sem `Origin`, obrigatória quando o cliente manda `Origin`. O handler valida assinatura,
+  escopo, expiração e replay; o router não é autoridade da capability.
+- `Ctx::body_stream()` grava/varre em stream; ultrapassar `BUDGET.body_bytes` devolve
+  `RouteError::BodyTooLarge` (`413`) e encerra o stream. Arquivo parcial não é publicado.
+- O antivírus é porta do storage; o veredito é dado. `pending` não serve bytes; o router não tem
+  `security.*` nem projeção paralela de aprovação.
+- Download existente usa `evaluate_conditional_representation(method, headers, &etag, last_modified)`
+  e `evaluate_range(headers, &etag, length)`; `ByteRange` monta `206` (
+  `start()`/`end()`/`byte_len()`/`content_range(total)`) e `unsatisfiable_content_range(total)`
+  monta `416`. Multi-faixa é ignorada; `If-Range` divergente devolve `200`.
+- Conteúdo de usuário: `untrusted_file(bytes, detected, name)` em memória; para stream use
+  `untrusted::Untrusted::new(detected).with_name(...).with_length(...).with_repr_digest(...)` e
+  `response`/`apply_headers`/`headers`; `serve_untrusted_stream(body, detected, name, length, digest)`
+  atalha o `200`. O digest é o da representação completa, inclusive em `206`/`304`/`416`.
+- Cache longo só com `?v=` igual a `AssetVersion`; `AssetVersion::from_digest(&sha256)` evita
+  recalcular no download e `asset::versioned_cache(version, uri)` libera o header imutável somente
+  quando o valor casa. `handler_cache` com erro/redirect força `Cache-Control: no-store`.
+- Em dúvida, leia [`docs/usage/storage.md`](docs/usage/storage.md); o pseudocódigo de portas de
+  storage não faz parte da superfície pública.
+
 ## Assets imutáveis versionados
 
 ```rust
@@ -236,7 +298,13 @@ asset declarado; `CachePlan::public` sem versão para em 86400 s.
 - `CspNonce` tem `Debug` redigido; não formate o nonce em log.
 - Links e redirects são tipados e same-origin; não há construtor de URL livre.
 - Assets e arquivos especiais vêm do manifesto fechado; nenhum path chega ao disco.
-- Conteúdo de usuário só por `untrusted_file`, com o tipo detectado nos bytes.
+- Conteúdo de usuário só por `untrusted_file`/`Untrusted`/`serve_untrusted_stream`, com o tipo
+  detectado nos bytes; HTML/SVG/JS não têm variante.
+- CORS só por allowlist (`origins` + `cors_allow_headers`); preflight não reflete headers.
+- Capability de upload não aceita cookie de sessão nem `auth = authenticated`; assinatura e
+  replay são validados no handler/storage.
+- `Referrer-Policy`/`CORP` de rota vencem handler e cobrem erro; `BodyStream` cobra bytes;
+  range/condicional usam os helpers públicos, não cópia local.
 
 ## Verificação
 
@@ -267,4 +335,6 @@ adaptador, os testes de hardening. `pkg.check` e `pkg.dry_run` seguem `not_run` 
 `docs/adr/0004-superficie-v2-atributos.md` · `docs/adr/0006-hardening-das-referencias-externas.md` ·
 `docs/adr/0007-validacao-declarativa-de-entrada-e-saida.md` ·
 `docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md` ·
-`docs/adr/0016-superficie-de-consumo-sem-axum.md`
+`docs/adr/0016-superficie-de-consumo-sem-axum.md` ·
+`docs/adr/0017-superficie-para-storage-e-capabilities.md` ·
+`docs/usage/storage.md` · `docs/usage/agents.md` · `docs/usage/errors.md`

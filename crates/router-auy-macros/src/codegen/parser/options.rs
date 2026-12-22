@@ -8,7 +8,11 @@ pub(crate) const ROUTE_OPTIONS: &str = "handler = path, middleware = [path, ...]
      last_modified = seconds, handler_cache = bool, head_static = bool, content_type = \"type\", \
      vary = [\"header\", ...], cookie = session(\"name\"), form_method = ignore|put|put_patch|put_patch_delete, \
      preload = [\"path\", ...], indexable = bool, origins = [\"https://...\", ...], \
-     cors_credentials = bool, cors_expose = [\"header\", ...], csp = strict|same_origin|inline|CAMINHO, \
+     cors_credentials = bool, cors_expose = [\"header\", ...], \
+     cors_allow_headers = [\"header\", ...], csp = strict|same_origin|inline|CAMINHO, \
+     csrf = exempt(\"motivo\")|capability(\"motivo\"), \
+     referrer_policy = strict_origin_when_cross_origin|no_referrer|same_origin, \
+     corp = same_origin|same_site|cross_origin, \
      budget = (bytes, events, concurrent), timeout = seconds, body = TYPE, query = TYPE, output = TYPE, \
      body_decoder = path";
 /// Lista de opções válidas de `#[app]`, usada em mensagens de erro.
@@ -59,6 +63,45 @@ pub(crate) enum CspOption {
     Custom(Box<Expr>),
 }
 
+pub(crate) enum CsrfOption {
+    Exempt(LitStr),
+    Capability(LitStr),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ReferrerPolicyOption {
+    StrictOriginWhenCrossOrigin,
+    NoReferrer,
+    SameOrigin,
+}
+
+impl ReferrerPolicyOption {
+    pub(crate) const fn ident(self) -> &'static str {
+        match self {
+            Self::StrictOriginWhenCrossOrigin => "StrictOriginWhenCrossOrigin",
+            Self::NoReferrer => "NoReferrer",
+            Self::SameOrigin => "SameOrigin",
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum CorpOption {
+    SameOrigin,
+    SameSite,
+    CrossOrigin,
+}
+
+impl CorpOption {
+    pub(crate) const fn ident(self) -> &'static str {
+        match self {
+            Self::SameOrigin => "SameOrigin",
+            Self::SameSite => "SameSite",
+            Self::CrossOrigin => "CrossOrigin",
+        }
+    }
+}
+
 pub(crate) struct BudgetOption {
     pub(crate) body_bytes: Expr,
     pub(crate) max_events: Expr,
@@ -93,6 +136,10 @@ pub(crate) struct RouteArgs {
     pub(crate) indexable: Option<LitBool>,
     pub(crate) cors_credentials: Option<LitBool>,
     pub(crate) cors_expose: Option<Vec<LitStr>>,
+    pub(crate) cors_allow_headers: Option<Vec<LitStr>>,
+    pub(crate) csrf: Option<CsrfOption>,
+    pub(crate) referrer_policy: Option<ReferrerPolicyOption>,
+    pub(crate) corp: Option<CorpOption>,
 }
 pub(crate) struct NoArgs;
 

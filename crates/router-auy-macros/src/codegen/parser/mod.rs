@@ -10,8 +10,8 @@ mod tests;
 pub(crate) use self::options::{APP_OPTIONS, ROUTE_OPTIONS};
 
 pub(crate) use self::options::{
-    AppArgs, AuthOption, BudgetOption, CacheOption, CspOption, EffectOption, FormMethodOption,
-    NoArgs, RouteArgs, ScopeArgs,
+    AppArgs, AuthOption, BudgetOption, CacheOption, CorpOption, CspOption, CsrfOption,
+    EffectOption, FormMethodOption, NoArgs, ReferrerPolicyOption, RouteArgs, ScopeArgs,
 };
 
 pub(crate) const METHODS: &[&str] = &[

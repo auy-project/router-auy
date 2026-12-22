@@ -12,14 +12,14 @@ use std::time::UNIX_EPOCH;
 
 use bytes::Bytes;
 use commons_auy::spec::digest;
-use http::{HeaderName, HeaderValue};
+use http::{HeaderName, HeaderValue, Uri};
 
 #[cfg(feature = "axum-adapter")]
 use crate::contract::Conditional;
 use crate::contract::ETag;
 use crate::error::RouteError;
 #[cfg(feature = "axum-adapter")]
-use crate::policy::evaluate_conditional_asset;
+use crate::policy::evaluate_conditional_representation;
 #[cfg(feature = "axum-adapter")]
 use axum::{
     body::Body,
@@ -30,6 +30,20 @@ use http::{HeaderMap, Method, StatusCode, header};
 
 /// Nome canônico do digest da representação completa (RFC 9530).
 pub const REPR_DIGEST: HeaderName = HeaderName::from_static("repr-digest");
+
+/// Único cache permitido para asset: o `v` da URL precisa ser o hash do conteúdo.
+pub static ASSET_CACHE: HeaderValue =
+    HeaderValue::from_static("public, max-age=31536000, immutable");
+
+/// Libera cache longo quando `?v=` da URI é exatamente `version`.
+#[must_use]
+pub fn versioned_cache(version: AssetVersion, uri: &Uri) -> Option<&'static HeaderValue> {
+    let declared = uri
+        .query()?
+        .split('&')
+        .find_map(|part| part.strip_prefix("v="))?;
+    (declared == version.as_str()).then_some(&ASSET_CACHE)
+}
 
 /// Prefixo canônico de invalidação de URL: 12 hexadecimais do SHA-256 do conteúdo.
 ///
@@ -46,7 +60,12 @@ impl AssetVersion {
         Self::from_digest(&digest(bytes))
     }
 
-    pub(crate) fn from_digest(hash: &[u8; 32]) -> Self {
+    /// Calcula a versão a partir do SHA-256 já observado no storage/upload.
+    ///
+    /// O hash é o da representação completa; o consumidor não o reescreve nem
+    /// recalcula ao servir cada range.
+    #[must_use]
+    pub fn from_digest(hash: &[u8; 32]) -> Self {
         let prefix = hex::encode(hash.get(..6).unwrap_or_default());
         let bytes = <[u8; 12]>::try_from(prefix.as_bytes()).unwrap_or([b'0'; 12]);
         Self(bytes)
@@ -305,7 +324,12 @@ pub fn revalidated_response(
     headers: &HeaderMap,
     cache: &HeaderValue,
 ) -> Response {
-    match evaluate_conditional_asset(method, headers, &asset.etag, asset.last_modified_epoch) {
+    match evaluate_conditional_representation(
+        method,
+        headers,
+        &asset.etag,
+        asset.last_modified_epoch,
+    ) {
         Conditional::NotModified => {
             let mut response = Response::new(Body::empty());
             *response.status_mut() = StatusCode::NOT_MODIFIED;

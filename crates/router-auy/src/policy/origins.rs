@@ -5,7 +5,7 @@
 //! Validação de origem, CSP e nonce de CSP.
 
 use http::header::ORIGIN;
-use http::{HeaderMap, Uri};
+use http::{HeaderMap, HeaderName, Uri};
 
 use crate::contract::{Csp, OperationId, OriginPolicy};
 use crate::error::RouteError;
@@ -94,6 +94,14 @@ pub fn validate_origins(op: OperationId, origins: OriginPolicy) -> Result<(), Ro
             return Err(RouteError::PolicyMismatch {
                 op,
                 reason: "header CORS legível inválido",
+            });
+        }
+    }
+    for name in origins.allowed_headers() {
+        if HeaderName::from_bytes(name.as_bytes()).is_err() {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "header CORS permitido inválido",
             });
         }
     }

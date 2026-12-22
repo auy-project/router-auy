@@ -12,13 +12,13 @@
 
 use bytes::Bytes;
 use commons_auy::{auy_trace, spec::digest};
-use http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
-    X_CONTENT_TYPE_OPTIONS,
-};
-use http::{HeaderValue, Response, StatusCode};
+use http::{HeaderValue, Response};
 
-use crate::asset::{REPR_DIGEST, base64_standard};
+use crate::asset::base64_standard;
+
+mod stream;
+
+pub use stream::{Untrusted, serve_untrusted_stream};
 
 /// Como a resposta entrega o conteúdo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -184,7 +184,7 @@ impl DetectedType {
 ///
 /// O nome do cliente vira só metadado: `..`, barra, aspas, controle e RTLO não sobrevivem.
 #[must_use]
-fn safe_filename(name: Option<&str>, detected: DetectedType) -> String {
+pub(super) fn safe_filename(name: Option<&str>, detected: DetectedType) -> String {
     auy_trace!(internal, "route", "route.untrusted.safe_filename", {
         safe_filename_inner(name, detected)
     })
@@ -222,34 +222,15 @@ pub fn serve_untrusted(
     detected: DetectedType,
     name: Option<&str>,
 ) -> Response<Bytes> {
-    let filename = safe_filename(name, detected);
-    let disposition = match detected.disposition() {
-        Disposition::Inline => "inline",
-        Disposition::Attachment => "attachment",
-    };
     let repr_digest = format!("sha-256=:{}:", base64_standard(&digest(&bytes)));
-    let mut response = Response::new(bytes);
-    let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static(detected.content_type()),
-    );
-    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; sandbox"),
-    );
-    headers.insert(
-        CONTENT_DISPOSITION,
-        HeaderValue::from_str(&format!("{disposition}; filename=\"{filename}\""))
-            .unwrap_or_else(|_| HeaderValue::from_static("attachment")),
-    );
-    headers.insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-    if let Ok(value) = HeaderValue::from_str(&repr_digest) {
-        headers.insert(REPR_DIGEST, value);
+    let repr_digest = HeaderValue::from_str(&repr_digest).ok();
+    let mut meta = Untrusted::new(detected)
+        .with_name(name)
+        .with_repr_digest(repr_digest.as_ref());
+    if let Ok(length) = u64::try_from(bytes.len()) {
+        meta = meta.with_length(length);
     }
-    *response.status_mut() = StatusCode::OK;
-    response
+    meta.response(bytes)
 }
 
 /// Converte a resposta isolada para a superfície do router, pronta para o handler.
@@ -269,7 +250,14 @@ pub fn untrusted_file(
 
 #[cfg(test)]
 mod tests {
+    use http::StatusCode;
+    use http::header::{
+        CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_SECURITY_POLICY, CONTENT_TYPE,
+        X_CONTENT_TYPE_OPTIONS,
+    };
+
     use super::*;
+    use crate::asset::REPR_DIGEST;
 
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
     const JPEG: &[u8] = b"\xFF\xD8\xFF\xE0rest";
@@ -283,6 +271,26 @@ mod tests {
     const OGG: &[u8] = b"OggSrest";
     const PDF: &[u8] = b"%PDF-1.7 rest";
     const ZIP: &[u8] = b"PK\x03\x04rest";
+
+    #[test]
+    fn stream_response_keeps_metadata_without_recomputing() {
+        let digest = HeaderValue::from_static("sha-256=:abc:");
+        let response = serve_untrusted_stream(
+            Bytes::from_static(PNG),
+            DetectedType::Png,
+            Some("foto.png"),
+            Some(17),
+            Some(&digest),
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[CONTENT_LENGTH], "17");
+        assert_eq!(response.headers()[REPR_DIGEST], digest);
+        assert_eq!(response.headers()[CONTENT_TYPE], "image/png");
+        assert_eq!(
+            response.headers()[CONTENT_DISPOSITION],
+            "inline; filename=\"foto.png\""
+        );
+    }
 
     #[test]
     fn magic_bytes_are_the_only_source_of_type() {

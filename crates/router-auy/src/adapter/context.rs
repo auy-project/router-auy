@@ -314,12 +314,16 @@ where
 
     /// Stream de frames do corpo, sem bufferizar a representação inteira.
     ///
-    /// Consome o `Ctx`. O limite de bytes vem de `RouteSpec::BUDGET`; cada
-    /// frame permanece sob o orçamento de eventos e concorrência do adaptador.
+    /// Consome o `Ctx`. O limite de bytes vem de `RouteSpec::BUDGET` e é
+    /// imposto enquanto os frames são lidos: ultrapassar `body_bytes` devolve
+    /// [`RouteError::BodyTooLarge`] e encerra o stream. Cada frame também
+    /// permanece sob o orçamento de eventos e concorrência do adaptador.
     #[must_use]
     pub fn body_stream(self) -> BodyStream {
         BodyStream {
             inner: self.body.into_data_stream(),
+            remaining: R::BUDGET.body_bytes,
+            failed: false,
         }
     }
 
@@ -362,6 +366,8 @@ where
 /// Stream de frames do corpo, consumido pelo handler.
 pub struct BodyStream {
     inner: axum::body::BodyDataStream,
+    remaining: usize,
+    failed: bool,
 }
 
 impl BodyStream {
@@ -375,8 +381,21 @@ impl futures_core::Stream for BodyStream {
     type Item = Result<bytes::Bytes, RouteError>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        match futures_core::Stream::poll_next(Pin::new(&mut self.inner), cx) {
-            Poll::Ready(Some(Ok(chunk))) => Poll::Ready(Some(Ok(chunk))),
+        if self.failed {
+            return Poll::Ready(None);
+        }
+        let polled = futures_core::Stream::poll_next(Pin::new(&mut self.inner), cx);
+        match polled {
+            Poll::Ready(Some(Ok(chunk))) => {
+                if let Some(remaining) = self.remaining.checked_sub(chunk.len()) {
+                    self.remaining = remaining;
+                    Poll::Ready(Some(Ok(chunk)))
+                } else {
+                    self.remaining = 0;
+                    self.failed = true;
+                    Poll::Ready(Some(Err(RouteError::BodyTooLarge)))
+                }
+            }
             Poll::Ready(Some(Err(_))) => Poll::Ready(Some(Err(RouteError::InvalidRequest {
                 reason: "stream do corpo inválido",
             }))),

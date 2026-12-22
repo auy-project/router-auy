@@ -16,7 +16,7 @@ pub(crate) mod source;
 pub(crate) mod tests;
 
 pub use decode::{AssetKey, decode_path};
-pub use digest::{Asset, AssetVersion};
+pub use digest::{ASSET_CACHE, Asset, AssetVersion, versioned_cache};
 pub use source::AssetSource;
 
 #[cfg(feature = "axum-adapter")]

@@ -6,6 +6,7 @@ use super::{
     Authority, HeaderMap, HeaderName, HeaderValue, IpAddr, LazyLock, Method, OriginPolicy, Request,
     Response, SecurityValues, StatusCode, auy_trace, header, revalidated_response,
 };
+use crate::contract::CrossOriginResourcePolicy;
 
 /// Baseline imutável do adaptador: vale para erros, redirects, assets e `304`.
 pub const BASELINE_HEADERS: [(HeaderName, HeaderValue); 2] = [
@@ -44,12 +45,24 @@ pub fn with_canonical_security(
 }
 
 /// Caminho de sucesso: `ResponsePolicy::apply` já escreveu o baseline da rota.
+///
+/// `corp` é o override declarado na operação; é aplicado depois do default do
+/// app para que a política da rota vença, inclusive quando o handler tentou
+/// escrever outro valor.
 pub fn with_applied_security(
     response: Response,
     security: Option<&SecurityValues>,
     challenge: Option<&'static str>,
+    corp: Option<CrossOriginResourcePolicy>,
 ) -> Response {
-    with_security(response, security, challenge, BaselineState::Applied)
+    let mut response = with_security(response, security, challenge, BaselineState::Applied);
+    if let Some(corp) = corp {
+        response.headers_mut().insert(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static(corp.as_str()),
+        );
+    }
+    response
 }
 
 pub fn with_security(
@@ -154,6 +167,13 @@ pub fn preflight(
         .and_then(|value| value.to_str().ok())
         .map(str::trim);
     let method_allowed = cors_method_allowed(Some(methods), requested_method);
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    let allowed_origin = origin.filter(|origin| origins.iter().any(|policy| policy.allows(origin)));
+    let headers_allowed =
+        allowed_origin.is_none_or(|origin| requested_headers_allowed(request, origins, origin));
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::NO_CONTENT;
     {
@@ -162,12 +182,21 @@ pub fn preflight(
             headers.insert(header::ALLOW, value);
         }
         append_vary(headers, "Origin");
+        if request
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
+        {
+            append_vary(headers, "Access-Control-Request-Method");
+        }
+        if request
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_REQUEST_HEADERS)
+        {
+            append_vary(headers, "Access-Control-Request-Headers");
+        }
         if method_allowed
-            && let Some(origin) = request
-                .headers()
-                .get(header::ORIGIN)
-                .and_then(|value| value.to_str().ok())
-            && origins.iter().any(|policy| policy.allows(origin))
+            && headers_allowed
+            && let Some(origin) = allowed_origin
         {
             if let Ok(value) = HeaderValue::from_str(origin) {
                 headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
@@ -175,11 +204,8 @@ pub fn preflight(
             if let Ok(value) = HeaderValue::from_str(&allow) {
                 headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, value);
             }
-            if let Some(requested) = request
-                .headers()
-                .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
-            {
-                headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, requested.clone());
+            if let Some(value) = allowed_headers_value(origins, origin) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, value);
             }
             headers.insert(
                 header::ACCESS_CONTROL_MAX_AGE,
@@ -188,6 +214,43 @@ pub fn preflight(
         }
     }
     with_canonical_security(response, Some(security), None)
+}
+
+fn requested_headers_allowed(request: &Request, origins: &[OriginPolicy], origin: &str) -> bool {
+    let Some(value) = request
+        .headers()
+        .get(header::ACCESS_CONTROL_REQUEST_HEADERS)
+    else {
+        return true;
+    };
+    let Ok(text) = value.to_str() else {
+        return false;
+    };
+    text.split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .all(|name| {
+            origins
+                .iter()
+                .filter(|policy| policy.allows(origin))
+                .flat_map(|policy| policy.allowed_headers().iter().copied())
+                .any(|allowed| allowed.eq_ignore_ascii_case(name))
+        })
+}
+
+fn allowed_headers_value(origins: &[OriginPolicy], origin: &str) -> Option<HeaderValue> {
+    let mut allowed: Vec<&str> = Vec::new();
+    for policy in origins.iter().filter(|policy| policy.allows(origin)) {
+        for name in policy.allowed_headers() {
+            if !allowed.iter().any(|seen| seen.eq_ignore_ascii_case(name)) {
+                allowed.push(name);
+            }
+        }
+    }
+    if allowed.is_empty() {
+        return None;
+    }
+    HeaderValue::from_str(&allowed.join(", ")).ok()
 }
 
 /// Origem canônica já validada e parseada no boot.

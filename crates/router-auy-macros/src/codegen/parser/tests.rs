@@ -26,6 +26,10 @@ fn options_are_listed_for_diagnostics() {
         "indexable",
         "cors_credentials",
         "cors_expose",
+        "cors_allow_headers",
+        "csrf",
+        "referrer_policy",
+        "corp",
         "csp",
     ] {
         assert!(
@@ -87,7 +91,10 @@ fn parses_response_policy_options() {
          content_type = \"text/html; charset=utf-8\", vary = [\"accept-encoding\"], \
          cookie = session(\"__Host-session\"), form_method = put_patch_delete, \
          preload = [\"/V2/assets/css/portal/portal-base.css\"], indexable = true, \
-         cors_credentials = true, cors_expose = [\"x-request-id\"], csp = same_origin",
+         cors_credentials = true, cors_expose = [\"x-request-id\"], \
+         cors_allow_headers = [\"content-type\", \"x-upload-token\"], \
+         csrf = capability(\"upload assinado\"), referrer_policy = no_referrer, \
+         corp = cross_origin, csp = same_origin",
     ) else {
         panic!("opções de política devem ser aceitas");
     };
@@ -119,6 +126,18 @@ fn parses_response_policy_options() {
         parsed.cors_expose.expect("cors_expose")[0].value(),
         "x-request-id"
     );
+    let allowed = parsed.cors_allow_headers.expect("cors_allow_headers");
+    assert_eq!(allowed[0].value(), "content-type");
+    assert_eq!(allowed[1].value(), "x-upload-token");
+    assert!(matches!(
+        parsed.csrf,
+        Some(super::CsrfOption::Capability(reason)) if reason.value() == "upload assinado"
+    ));
+    assert!(matches!(
+        parsed.referrer_policy,
+        Some(super::ReferrerPolicyOption::NoReferrer)
+    ));
+    assert!(matches!(parsed.corp, Some(super::CorpOption::CrossOrigin)));
     assert!(matches!(parsed.csp.expect("csp"), super::CspOption::Static));
 }
 
@@ -142,6 +161,11 @@ fn rejects_invalid_response_policy_options() {
         "indexable = 1",
         "cors_credentials = 1",
         "cors_expose = x-request-id",
+        "cors_allow_headers = x-upload-token",
+        "csrf = exempt(1)",
+        "csrf = other(\"motivo\")",
+        "referrer_policy = unsafe_url",
+        "corp = anywhere",
     ] {
         let attribute = format!("GET, \"/x\", \"x.y\", {argument}");
         assert!(

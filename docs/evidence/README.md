@@ -17,8 +17,9 @@ selo de pronto: os `not_run` com dono e `required_at` continuam nomeados no cat�
 | Catálogo de gates, estados, dono e `required_at` | `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
 | Presença, `skip_all`, targets e `elapsed_ns` de telemetria; 40 operações por nome e target | `tools/check_instrumentation.sh` e `tests/{observability,telemetry_timing,telemetry_zero_cost}.rs` | `auy-router` | `./tools/verify.sh` |
 | Custo por requisição do adaptador contra `axum` puro | `cargo bench --bench overhead` (medianas intercaladas; A/B antes e depois) | `auy-router` | `cargo bench --bench overhead` |
-| Stream e decoder de corpo, incluindo `multipart` | Testes `body_stream_yields_frames`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` (2,5 MB com `budget` 3,2 MB) e `multipart_decoder_rejects_body_over_route_budget` (3,3 MB, `413` via `field_error`); `cargo test --all-features --locked` e consumidor real com `router-auy/multipart` | `auy-router` | `cargo test --all-features --locked` |
+| Stream e decoder de corpo, incluindo `multipart` | Testes `body_stream_yields_frames`, `body_stream_enforces_route_budget`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` (2,5 MB com `budget` 3,2 MB) e `multipart_decoder_rejects_body_over_route_budget` (3,3 MB, `413` via `field_error`); `cargo test --all-features --locked` e consumidor real com `router-auy/multipart` | `auy-router` | `cargo test --all-features --locked` |
 | Superfície de consumo sem `axum` | `tests/consumer_surface.rs` (estado, headers, params, query, cookie, form, bytes e multipart) e teste unitário de `response::{empty, text, html}` | `auy-router` | `cargo test --all-features --locked` |
+| Storage/capabilities e conteúdo em stream | `adapter::tests::security_extensions::{capability_route_skips_csrf_and_applies_route_policies, preflight_grants_only_declared_request_headers}`, `adapter::tests::body_extensions::body_stream_enforces_route_budget`, `untrusted::tests::stream_response_keeps_metadata_without_recomputing`, `registry::entry::tests::csrf_capability_requires_public_auth_without_origin_allowlist` e `adapter::tests::group_04::{asset_conditional_range_and_head, asset_is_served_with_content_identity}` | `auy-router` | `cargo test --all-features --locked` |
 
 Números de latência só são publicados com instrumento, commit, população e versões fixadas. A
 contagem de alocações vive em harness externo: o crate proíbe `unsafe` e não a mede.
@@ -73,10 +74,10 @@ determinismo tiveram prioridade sobre performance, conforme `13-otimizacao-deter
 |---|---|---|---|
 | Paridade visual (pixel/DOM), capturas e orçamento de web vitals | Exige baseline externo e comparação de renderização; não é gate do crate | `e2e` | harness de paridade externo (não existe neste workspace) |
 | Navegador, leitor de tela, contraste e jornada E2E | `test.e2e` está `not_run`: não há harness ponta a ponta do adaptador | `e2e` | `./tools/verify.sh --json` |
-| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente e não há versão publicada | `api` | `cargo semver-checks` contra `0.1.0` após o primeiro upload |
+| Baseline de SemVer | `api.semver` está `not_run`: `cargo-semver-checks` ausente; `0.2.1` já está publicada, mas o `0.3.0` ainda não foi indexado | `api` | `cargo semver-checks` contra `0.2.1` |
 | Snapshot de API pública | `api.snapshot` está `not_run`: `cargo public-api` ausente e sem baseline revisado | `api` | `cargo public-api` → `docs/ref/api.txt` |
 | Atribuição de CPU por função dentro de uma requisição | O gate de instrumentação prova presença/target, não perfil temporal; o mapa vem do bench de operações | `auy-router` | `cargo bench --bench profile_ops` |
-| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` até `router-auy-macros` estar no registry; nenhum upload nesta sessão | `release` | `cargo publish -p router-auy --locked` |
+| Upload ao crates.io | `pkg.check`/`pkg.dry_run` são `not_run` até `router-auy-macros 0.3.0` estar no registry; `0.2.0`/`0.2.1` já estão publicados | `release` | `cargo publish -p router-auy --locked` |
 | `ctx --brief`, golden, sidecar e orçamento de 5 arquivos / 12.288 bytes | CLI AIOA ausente; `commands.context` é somente `./tools/verify.sh --json` | `auy-router` | `./tools/verify.sh --json` |
 | Alocações, CPU, RSS e custo em produção | Fora do benchmark interno; medido só em harness externo | `auy-router` | `cargo bench --bench overhead` e harness externo |
 | Sonar, Miri, fuzz contínuo e prova Verus | Gates `not_run` com dono e `required_at` no catálogo | `quality` / `security` / `core` | `./tools/verify.sh --json` |

@@ -6,7 +6,8 @@ use syn::spanned::Spanned;
 use syn::{Error, Expr, ExprCall, LitStr, Member, Path, Result, Token, bracketed};
 
 use super::options::{
-    AuthOption, BudgetOption, CacheOption, CspOption, EffectOption, FormMethodOption,
+    AuthOption, BudgetOption, CacheOption, CorpOption, CspOption, CsrfOption, EffectOption,
+    FormMethodOption, ReferrerPolicyOption,
 };
 
 pub(super) fn parse_eq(input: ParseStream<'_>) -> Result<()> {
@@ -202,6 +203,69 @@ pub(super) fn parse_csp(input: ParseStream<'_>) -> Result<CspOption> {
         Some("sameorigin") => Ok(CspOption::Static),
         Some("inline") => Ok(CspOption::Inline),
         _ => Ok(CspOption::Custom(Box::new(expression))),
+    }
+}
+
+pub(super) fn parse_csrf(input: ParseStream<'_>) -> Result<CsrfOption> {
+    let expression: Expr = input.parse()?;
+    let Expr::Call(ExprCall { func, args, .. }) = &expression else {
+        return Err(Error::new(
+            expression.span(),
+            "csrf inválido; use `exempt(\"motivo\")` ou `capability(\"motivo\")`",
+        ));
+    };
+    let name = ident_name(func)?.to_ascii_lowercase();
+    let reason = match args.first() {
+        Some(Expr::Lit(syn::ExprLit {
+            lit: syn::Lit::Str(reason),
+            ..
+        })) if args.len() == 1 => reason.clone(),
+        _ => {
+            return Err(Error::new(
+                expression.span(),
+                "csrf exige um motivo literal string",
+            ));
+        }
+    };
+    match name.as_str() {
+        "exempt" => Ok(CsrfOption::Exempt(reason)),
+        "capability" => Ok(CsrfOption::Capability(reason)),
+        _ => Err(Error::new(
+            expression.span(),
+            "csrf inválido; use `exempt(\"motivo\")` ou `capability(\"motivo\")`",
+        )),
+    }
+}
+
+pub(super) fn parse_referrer_policy(input: ParseStream<'_>) -> Result<ReferrerPolicyOption> {
+    let expression: Expr = input.parse()?;
+    let name = ident_name(&expression)?
+        .to_ascii_lowercase()
+        .replace('_', "");
+    match name.as_str() {
+        "strictoriginwhencrossorigin" => Ok(ReferrerPolicyOption::StrictOriginWhenCrossOrigin),
+        "noreferrer" => Ok(ReferrerPolicyOption::NoReferrer),
+        "sameorigin" => Ok(ReferrerPolicyOption::SameOrigin),
+        _ => Err(Error::new(
+            expression.span(),
+            "referrer_policy inválido; use `strict_origin_when_cross_origin`, `no_referrer` ou `same_origin`",
+        )),
+    }
+}
+
+pub(super) fn parse_corp(input: ParseStream<'_>) -> Result<CorpOption> {
+    let expression: Expr = input.parse()?;
+    let name = ident_name(&expression)?
+        .to_ascii_lowercase()
+        .replace('_', "");
+    match name.as_str() {
+        "sameorigin" => Ok(CorpOption::SameOrigin),
+        "samesite" => Ok(CorpOption::SameSite),
+        "crossorigin" => Ok(CorpOption::CrossOrigin),
+        _ => Err(Error::new(
+            expression.span(),
+            "corp inválido; use `same_origin`, `same_site` ou `cross_origin`",
+        )),
     }
 }
 

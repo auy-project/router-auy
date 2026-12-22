@@ -102,6 +102,21 @@ impl<S> Routes<S> {
                 let security = Arc::clone(&runtime.security);
                 let middleware = Arc::clone(&runtime.middleware);
                 let auth_challenge = runtime.ports.auth_challenge;
+                let route_security = |response: Response| {
+                    let mut response =
+                        with_canonical_security(response, Some(&security), auth_challenge);
+                    response.headers_mut().insert(
+                        header::REFERRER_POLICY,
+                        HeaderValue::from_static(entry.policy().referrer_policy().as_str()),
+                    );
+                    if let Some(corp) = entry.policy().cross_origin_resource_policy() {
+                        response.headers_mut().insert(
+                            HeaderName::from_static("cross-origin-resource-policy"),
+                            HeaderValue::from_static(corp.as_str()),
+                        );
+                    }
+                    response
+                };
                 let gate = RequestGate::new(&runtime.ports, &entry);
                 // Ordem de confiança: origem, IP, limites e CSRF antes de ler o
                 // corpo. O override só permite PUT/PATCH/DELETE (nunca métodos
@@ -110,7 +125,7 @@ impl<S> Routes<S> {
                 let ip = match gate.check(&mut request) {
                     Ok(ip) => ip,
                     Err(response) => {
-                        return with_canonical_security(response, Some(&security), auth_challenge);
+                        return route_security(response);
                     }
                 };
                 if let Err(error) = crate::form_method::apply(
@@ -120,14 +135,10 @@ impl<S> Routes<S> {
                 )
                 .await
                 {
-                    return with_canonical_security(
-                        error.into_response(),
-                        Some(&security),
-                        auth_challenge,
-                    );
+                    return route_security(error.into_response());
                 }
                 if let Err(response) = gate.authorize(&mut request, ip) {
-                    return with_canonical_security(response, Some(&security), auth_challenge);
+                    return route_security(response);
                 }
 
                 let validator = entry
@@ -136,21 +147,19 @@ impl<S> Routes<S> {
                 if !entry.policy().handler_cache()
                     && let Err(response) = pre_conditional(&entry, &request, validator.as_ref())
                 {
-                    return with_canonical_security(response, Some(&security), auth_challenge);
+                    return route_security(response);
                 }
 
                 let is_head = request.method() == Method::HEAD;
                 let static_head = is_head && entry.head_static() && !entry.policy().handler_cache();
 
                 let Ok(permit) = runtime.semaphore.clone().try_acquire_owned() else {
-                    return with_canonical_security(
+                    return route_security(
                         RouteError::LimitExceeded {
                             limit: "concurrency",
                             retry_after: None,
                         }
                         .into_response(),
-                        Some(&security),
-                        auth_challenge,
                     );
                 };
 
@@ -165,30 +174,18 @@ impl<S> Routes<S> {
                                 apply_middleware(&middleware, &mut request).await
                             })
                         {
-                            return with_canonical_security(
-                                error.into_response(),
-                                Some(&security),
-                                auth_challenge,
-                            );
+                            return route_security(error.into_response());
                         }
                         match decode_declared::<R>(request, entry.budget().body_bytes).await {
                             Ok(decoded) => request = decoded,
                             Err(error) => {
-                                return with_canonical_security(
-                                    error.into_response(),
-                                    Some(&security),
-                                    auth_challenge,
-                                );
+                                return route_security(error.into_response());
                             }
                         }
                         nonce = match response_nonce(&entry, runtime.ports.nonce.as_ref()) {
                             Ok(nonce) => nonce,
                             Err(response) => {
-                                return with_canonical_security(
-                                    response,
-                                    Some(&security),
-                                    auth_challenge,
-                                );
+                                return route_security(response);
                             }
                         };
                         if let Some(nonce) = &nonce {
@@ -208,13 +205,14 @@ impl<S> Routes<S> {
                         .policy()
                         .apply(&mut response, nonce.as_deref(), validator.as_ref())
                 {
-                    return with_canonical_security(
-                        error.into_response(),
-                        Some(&security),
-                        auth_challenge,
-                    );
+                    return route_security(error.into_response());
                 }
-                let mut response = with_applied_security(response, Some(&security), auth_challenge);
+                let mut response = with_applied_security(
+                    response,
+                    Some(&security),
+                    auth_challenge,
+                    entry.policy().cross_origin_resource_policy(),
+                );
                 if response.status().is_success()
                     && let Some(rules) = entry.speculation_rules()
                     && let Ok(value) = HeaderValue::from_str(&format!("\"{rules}\""))

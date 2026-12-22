@@ -183,6 +183,28 @@ spec_variant!(
     CSRF: CsrfRoute = CsrfRoute::Exempt("webhook assinado"),
     ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"])
 );
+spec_variant!(
+    CapabilityNoOrigins,
+    method: Method::PUT,
+    effect: EffectClass::Mutating,
+    CSRF: CsrfRoute = CsrfRoute::Capability("upload assinado")
+);
+
+struct CapabilityAuthenticated;
+
+impl crate::contract::sealed::Sealed for CapabilityAuthenticated {}
+
+impl RouteSpec for CapabilityAuthenticated {
+    const OP: OperationId = OperationId::from_static("CapabilityAuthenticated");
+    const METHOD: Method = Method::PUT;
+    const AUTH: AuthRequirement = AuthRequirement::Authenticated;
+    const EFFECT: EffectClass = EffectClass::Mutating;
+    const CSRF: CsrfRoute = CsrfRoute::Capability("upload assinado");
+    type Params = TestParams;
+    type Body = ();
+    type Query = ();
+    type Output = http::Response<http_body_util::Empty<bytes::Bytes>>;
+}
 
 fn spec_error<R: RouteSpec>() -> RouteError {
     let entry = RouteEntry::from_spec::<R>().expect("entry");
@@ -250,6 +272,18 @@ fn csrf_exemption_with_origin_is_accepted() {
     let entry = RouteEntry::from_spec::<ExemptWithOrigin>().expect("entry");
     assert!(entry.csrf().is_exempt());
     assert!(validate_entry(&entry).is_ok());
+}
+
+#[test]
+fn csrf_capability_requires_public_auth_without_origin_allowlist() {
+    let entry = RouteEntry::from_spec::<CapabilityNoOrigins>().expect("entry");
+    assert!(entry.csrf().is_capability());
+    assert!(entry.csrf().skips_csrf());
+    assert!(validate_entry(&entry).is_ok());
+    assert!(matches!(
+        spec_error::<CapabilityAuthenticated>(),
+        RouteError::PolicyMismatch { .. }
+    ));
 }
 
 // Ajuda a inferência do trait em teste de compilação.

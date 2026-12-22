@@ -91,7 +91,7 @@ impl RequestGate<'_> {
 
         let csrf_required = !is_safe
             && !verified
-            && !self.entry.csrf().is_exempt()
+            && !self.entry.csrf().skips_csrf()
             && (!self.entry.policy().cookie().is_none()
                 || self.entry.auth() == AuthRequirement::Authenticated);
         if csrf_required {
@@ -217,6 +217,7 @@ impl RequestGate<'_> {
             }
         } else if !is_safe
             && !verified
+            && !self.entry.csrf().is_capability()
             && !request.headers().contains_key(
                 self.ports
                     .csrf

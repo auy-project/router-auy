@@ -18,10 +18,10 @@ pub(crate) mod cookies;
 pub(crate) mod headers;
 pub(crate) mod origins;
 
-pub use conditional::{RangeSpec, apply_range, evaluate_conditional, parse_range};
+pub use conditional::{
+    ByteRange, RangeDecision, RangeSpec, apply_range, evaluate_conditional,
+    evaluate_conditional_representation, evaluate_range, parse_range, unsatisfiable_content_range,
+};
 pub use cookies::{cookie_value, validate_response_cookie};
 pub use headers::{ResponsePolicy, SecurityHeaders, SecurityValues, cache_control};
 pub use origins::origin_allowed;
-
-#[cfg(feature = "axum-adapter")]
-pub(crate) use conditional::evaluate_conditional_asset;

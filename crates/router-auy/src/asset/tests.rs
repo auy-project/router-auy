@@ -41,6 +41,10 @@ fn etag_is_content_identity() {
     assert_eq!(one.etag(), same.etag());
     assert_eq!(one.version().as_str(), &one.etag().opaque()[..12]);
     assert_eq!(one.version(), AssetVersion::from_bytes(b"body"));
+    assert_eq!(
+        one.version(),
+        AssetVersion::from_digest(&commons_auy::spec::digest(b"body"))
+    );
     assert_ne!(one.version(), other.version());
     assert!(
         one.repr_digest()

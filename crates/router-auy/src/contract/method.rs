@@ -179,6 +179,7 @@ pub struct OriginPolicy {
     exposed: &'static [&'static str],
     credentials: bool,
     readable: &'static [&'static str],
+    allowed_headers: &'static [&'static str],
 }
 
 impl OriginPolicy {
@@ -188,6 +189,7 @@ impl OriginPolicy {
         exposed: &[],
         credentials: false,
         readable: &[],
+        allowed_headers: &[],
     };
 
     /// Origens permitidas.
@@ -198,6 +200,7 @@ impl OriginPolicy {
             exposed: &[],
             credentials: false,
             readable: &[],
+            allowed_headers: &[],
         }
     }
 
@@ -244,6 +247,19 @@ impl OriginPolicy {
         self.readable
     }
 
+    /// Headers de requisição aceitos no preflight CORS.
+    #[must_use]
+    pub const fn with_allowed_headers(mut self, headers: &'static [&'static str]) -> Self {
+        self.allowed_headers = headers;
+        self
+    }
+
+    /// Allowlist de `Access-Control-Request-Headers`.
+    #[must_use]
+    pub const fn allowed_headers(self) -> &'static [&'static str] {
+        self.allowed_headers
+    }
+
     /// Declara as origens que podem embutir a página.
     #[must_use]
     pub const fn with_exposed(mut self, exposed: &'static [&'static str]) -> Self {
@@ -269,20 +285,23 @@ impl OriginPolicy {
 /// A isenção é uma exceção nomeada: só vale com um motivo escrito e uma
 /// allowlist de origem explícita, nunca com cookie de sessão.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CsrfRoute {
     /// Valida CSRF quando a requisição mutante carrega sessão.
     Inherit,
     /// Isenta a operação, registrando o motivo no manifesto.
     Exempt(&'static str),
+    /// Rota de capability: bearer no path, sem sessão, com origem declarada.
+    Capability(&'static str),
 }
 
 impl CsrfRoute {
-    /// Motivo declarado, quando isento.
+    /// Motivo declarado, quando isento ou capability.
     #[must_use]
     pub const fn reason(self) -> Option<&'static str> {
         match self {
             Self::Inherit => None,
-            Self::Exempt(reason) => Some(reason),
+            Self::Exempt(reason) | Self::Capability(reason) => Some(reason),
         }
     }
 
@@ -290,5 +309,17 @@ impl CsrfRoute {
     #[must_use]
     pub const fn is_exempt(self) -> bool {
         matches!(self, Self::Exempt(_))
+    }
+
+    /// Se a operação é uma rota de capability.
+    #[must_use]
+    pub const fn is_capability(self) -> bool {
+        matches!(self, Self::Capability(_))
+    }
+
+    /// Se a operação dispensa a validação de CSRF.
+    #[must_use]
+    pub const fn skips_csrf(self) -> bool {
+        self.is_exempt() || self.is_capability()
     }
 }

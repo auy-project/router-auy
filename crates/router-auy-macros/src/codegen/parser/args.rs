@@ -7,8 +7,9 @@ use syn::{Error, Expr, Ident, LitStr, Path, Result, Token, Type, bracketed};
 use super::METHODS;
 use super::options::{APP_OPTIONS, AppArgs, NoArgs, ROUTE_OPTIONS, RouteArgs, ScopeArgs};
 use super::parsers::{
-    parse_auth, parse_budget, parse_cache, parse_cookie, parse_csp, parse_effect, parse_eq,
-    parse_form_method, parse_handler, parse_origins, parse_path_list, parse_str_list,
+    parse_auth, parse_budget, parse_cache, parse_cookie, parse_corp, parse_csp, parse_csrf,
+    parse_effect, parse_eq, parse_form_method, parse_handler, parse_origins, parse_path_list,
+    parse_referrer_policy, parse_str_list,
 };
 use crate::codegen::path::handler_name;
 
@@ -70,6 +71,10 @@ impl Parse for RouteArgs {
         let mut indexable = None;
         let mut cors_credentials = None;
         let mut cors_expose = None;
+        let mut cors_allow_headers = None;
+        let mut csrf = None;
+        let mut referrer_policy = None;
+        let mut corp = None;
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
             if input.is_empty() {
@@ -124,6 +129,22 @@ impl Parse for RouteArgs {
                 "cors_expose" => {
                     parse_eq(input)?;
                     cors_expose = Some(parse_str_list(input)?);
+                }
+                "cors_allow_headers" => {
+                    parse_eq(input)?;
+                    cors_allow_headers = Some(parse_str_list(input)?);
+                }
+                "csrf" => {
+                    parse_eq(input)?;
+                    csrf = Some(parse_csrf(input)?);
+                }
+                "referrer_policy" => {
+                    parse_eq(input)?;
+                    referrer_policy = Some(parse_referrer_policy(input)?);
+                }
+                "corp" => {
+                    parse_eq(input)?;
+                    corp = Some(parse_corp(input)?);
                 }
                 "budget" => {
                     parse_eq(input)?;
@@ -214,6 +235,10 @@ impl Parse for RouteArgs {
             indexable,
             cors_credentials,
             cors_expose,
+            cors_allow_headers,
+            csrf,
+            referrer_policy,
+            corp,
         })
     }
 }

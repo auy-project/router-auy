@@ -47,6 +47,54 @@ async fn body_stream_yields_frames() {
     assert_eq!(body_text(response).await, "stream-abc");
 }
 
+#[crate::route(
+    POST,
+    "/body-stream-bounded",
+    "test.body.stream.bounded",
+    handler = body_stream_bounded_handler,
+    auth = public,
+    effect = mutating,
+    budget = (5, 16, 4)
+)]
+#[derive(Deserialize)]
+struct BodyStreamBoundedParams;
+
+async fn body_stream_bounded_handler(ctx: Ctx<BodyStreamBoundedParams>) -> RouteResult<Response> {
+    let mut stream = ctx.body_stream();
+    let mut received = 0usize;
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(bytes) => received = received.saturating_add(bytes.len()),
+            Err(RouteError::BodyTooLarge) => {
+                return Ok((StatusCode::PAYLOAD_TOO_LARGE, received.to_string()).into_response());
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok((StatusCode::OK, received.to_string()).into_response())
+}
+
+#[tokio::test]
+async fn body_stream_enforces_route_budget() {
+    let app = Routes::new(())
+        .with_canonical_origin("https://example.com")
+        .mount(body_stream_bounded_handler)
+        .finish()
+        .expect("app");
+    let response = request_with(
+        &app,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/body-stream-bounded")
+            .header(header::ORIGIN, "https://example.com")
+            .body(Body::from("123456"))
+            .expect("request"),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(body_text(response).await, "0");
+}
+
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 struct CustomBody {
     value: String,

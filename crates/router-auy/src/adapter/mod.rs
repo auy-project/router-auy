@@ -30,6 +30,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::asset::{
     AssetKey, AssetSource, REPR_DIGEST, decode_path, etag_matches, revalidated_response,
+    versioned_cache,
 };
 use crate::authority::{
     AuthContext, Authorizer, ConfirmationLedger, CsrfConfig, EffectDecision, EffectRequest, Grant,
@@ -40,7 +41,10 @@ use crate::contract::{
     RequestBody, RouteSpec,
 };
 use crate::error::RouteError;
-use crate::policy::{RangeSpec, SecurityValues, evaluate_conditional, origin_allowed, parse_range};
+use crate::policy::{
+    RangeDecision, SecurityValues, evaluate_conditional, evaluate_range, origin_allowed,
+    unsatisfiable_content_range,
+};
 use crate::registry::{RouteEntry, RouteRegistry};
 
 /// Corpo HTTP usado pelo adaptador.

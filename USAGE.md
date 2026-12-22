@@ -1,13 +1,13 @@
 # router-auy — guia de uso
 
-`router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a
-requisição e o registry é fechado antes do efeito. `0.2.1` ainda não foi publicada.
+`router-auy` é uma superfície tipada sobre `axum`: a macro declara a operação, `Ctx<R>` atende a requisição e o registry é fechado antes do efeito.
+`0.2.1` está publicada; `0.3.0` adiciona a superfície de storage/capabilities descrita abaixo.
 
 ## Instalar
 
 ```toml
 [dependencies]
-router-auy = "0.2.1"
+router-auy = "0.3.0"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ```
 
@@ -96,6 +96,10 @@ struct Comment { id: u64, comment_id: u64 }
 | `origins = ["https://...", ...]` | same-origin | allowlist de origem/CORS |
 | `cors_credentials = bool` | `false` | `Access-Control-Allow-Credentials` |
 | `cors_expose = ["header", ...]` | vazio | `Access-Control-Expose-Headers` |
+| `cors_allow_headers = ["header", ...]` | vazio | allowlist de `Access-Control-Request-Headers` no preflight |
+| `csrf = exempt("motivo")\|capability("motivo")` | herda | isenção nomeada ou rota de capability pública sem sessão |
+| `referrer_policy = strict_origin_when_cross_origin\|no_referrer\|same_origin` | `strict_origin_when_cross_origin` | `Referrer-Policy` da rota |
+| `corp = same_origin\|same_site\|cross_origin` | default do app | override de `Cross-Origin-Resource-Policy` da rota |
 
 Cache default: `GET`/`HEAD` público e de leitura recebe `public(60, "v1")`; as demais rotas,
 `CachePlan::PRIVATE`. A macro só emite prazo até 86400 s.
@@ -257,10 +261,12 @@ são costuras `doc(hidden)` da macro e de testes, não superfície de uso.
 - `Authorization: Bearer` é sintaxe, não autoridade: só a decisão do authorizer muda a exigência de
   CSRF.
 - `CsrfConfig::new(segredo, "__Host-session")` usa cookie `__Host-csrf` e header `x-csrf-token`;
-  `with_names(cookie, header)` alinha com o formulário SSR. Isenção de rota é exceção nomeada, com
-  motivo e allowlist de origem, nunca com cookie de sessão.
+  `with_names(cookie, header)` alinha com o formulário SSR. `csrf = exempt("motivo")` é exceção
+  nomeada, com allowlist de origem e nunca com cookie de sessão; `csrf = capability("motivo")` é
+  rota pública sem sessão (bearer no path), sem exigir allowlist quando não há `Origin`.
 - Origem: `Origin` presente e não UTF-8 é negado; header ausente mantém o default. `OriginPolicy`
-  é a allowlist; `with_exposed` controla `frame-ancestors`.
+  é a allowlist; `with_exposed` controla `frame-ancestors`; `cors_allow_headers` é a allowlist do
+  preflight (header pedido fora dela não recebe grant).
 - IP: `TrustedProxies::parse(&["10.0.0.0/8"])` e `IpPolicySet::parse(IpPolicy::allow(...))`.
   `client_ip` lê `Forwarded` da direita para a esquerda antes de `X-Forwarded-For`, só atrás de hop
   confiável; `X-Forwarded-Host`/`Proto` nunca são usados.
@@ -324,7 +330,9 @@ fallback revalidável.
 | `CachePlan::asset(version)` | `public, max-age=31536000, immutable` |
 | `plan.with_last_modified(secs)` | acrescenta `Last-Modified` |
 
-`AssetVersion::from_bytes(&bytes)` deriva a versão dos bytes; o consumidor nunca escreve o hash.
+`AssetVersion::from_bytes(&bytes)` deriva a versão dos bytes; `AssetVersion::from_digest(&hash)`
+reutiliza o SHA-256 já observado no upload/storage. O consumidor nunca escreve o hash; para cache
+imutável, `asset::versioned_cache(version, uri)` só libera quando `?v=` casa.
 
 ```rust
 scope! { state: (), routes: [Index, Manifest] }
@@ -378,7 +386,10 @@ Ok(untrusted_file(bytes, detected, client_name))
 O tipo é detectado nos bytes, não no nome nem no `Content-Type` do cliente. A allowlist cobre
 imagem, áudio, vídeo, PDF e zip; HTML, SVG e JavaScript não têm variante. A resposta sempre traz
 `nosniff`, CSP `default-src 'none'; sandbox`, `Content-Disposition` explícita e `private, no-store`;
-só mídia renderizável sem script é `inline`. O nome do cliente é sanitizado.
+só mídia renderizável sem script é `inline`. O nome do cliente é sanitizado. Para stream do
+storage, `untrusted::Untrusted` + `serve_untrusted_stream(body, detected, name, length, digest)`
+respondem `200` sem bufferizar nem recalcular `Repr-Digest`; em `206`/`304`/`416` aplique
+`Untrusted::headers`/`apply_headers`. Detalhes em [`docs/usage/storage.md`](docs/usage/storage.md).
 
 ## Corpo em stream e multipart
 
@@ -416,38 +427,44 @@ struct FileParams;
 O adaptador aplica `DefaultBodyLimit::max(BUDGET.body_bytes)` antes da extração: o teto é o da
 rota, não o limite padrão do adaptador. Acima dele a resposta é `413`; `field_error` reconhece
 `LengthLimitError` mesmo após camadas de `Limited`. `TextFields` serve formulários só de texto.
+`Ctx::body_stream()` cobra `BUDGET.body_bytes` por frame e devolve `BodyTooLarge` ao ultrapassar
+o limite, encerrando o stream.
+
+## Storage, capabilities e stream
+
+Guia completo (upload em stream, antivírus, condicional/range, trust boundary e checklist) em
+[`docs/usage/storage.md`](docs/usage/storage.md). Em resumo: rotas de upload assinado usam
+`auth = public` e `csrf = capability("motivo")`; o bearer fica no
+path e cookie de sessão é proibido. `origins` é opcional sem `Origin`; se `Origin` vier, a
+allowlist precisa contê-lo. Declare `referrer_policy = no_referrer` e `corp = cross_origin` em
+rotas de conteúdo/URL assinada; `cors_allow_headers` limita o preflight.
+```rust
+#[route(PUT, "/files/:token", "storage.upload", auth = public, effect = mutating,
+        csrf = capability("URL assinada"), origins = ["https://app.example"],
+        cors_allow_headers = ["content-type"], referrer_policy = no_referrer,
+        corp = cross_origin)]
+struct UploadParams;
+```
+`serve_untrusted_stream(body, detected, name, length, digest)` responde `200` sem bufferizar nem
+recalcular digest; para `206`/`304`/`416` use `Untrusted::headers`/`apply_headers`.
+`policy::{evaluate_conditional_representation, evaluate_range, ByteRange, RangeDecision,
+unsatisfiable_content_range}` centralizam `304`/`412`/`206`/`416`; `AssetVersion::from_digest`
+e `asset::versioned_cache` reutilizam o SHA-256 calculado no upload.
 
 ## Projeção para agentes
 
-O mesmo registry gera a superfície de IA:
-
-```rust
-use router_auy::projection::Surface;
-
-let surface = Surface::from_registry(app.registry(), origin, canonical_origin);
-for tool in surface.tools() { /* ToolDescriptor */ }
-for form in surface.webmcp_forms() { /* WebMcpForm; path com captura não vira form */ }
-let events = surface.agent_events(); // AgentEvent::ToolProposed por tool
-```
-
-Operação entra quando a política é same-origin ou a origem está na allowlist. A ordem é a canônica
-do registry.
+O mesmo registry projeta `Surface::{tools, webmcp_forms, agent_events}`; ordem canônica, política
+de origem e limites continuam os do dispatch HTTP. Guia em
+[`docs/usage/agents.md`](docs/usage/agents.md).
 
 ## Erros
 
-`RouteError` é `non_exhaustive` e cobre registry, manifesto, origem, CSRF, autenticação, request,
-corpo, limite, path, método, pré-condição e confirmação. O envelope HTTP traz `code`, `message` e
-`retryable`; `RouteError::envelope()` (diagnóstico) acrescenta `reproduce` e `hint`. A resposta HTTP
-nunca expõe comando de reprodução, dica de boot nem path cru.
-
-Status canônicos: corpo acima do orçamento `413`; mídia não suportada `415`; sintaxe inválida
-`400`; não autenticado `401` com `WWW-Authenticate`; origem/CSRF/permissão `403`; confirmação
-pendente `409`; limite `429`; pré-condição `412`; cedo demais `425`; path/operação desconhecida
-`404`; método `405` com `Allow`.
+Envelope HTTP `{code, message, retryable?}` sem `reproduce`/dica/path cru; diagnóstico por
+`RouteError::envelope()`. Status e regras por situação em [`docs/usage/errors.md`](docs/usage/errors.md).
 
 ## Não fazer
 
-- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.2.1. `mount`/`mount_raw` existem só
+- Não usar `get_route!`, `route!` ou `params!`: não existem em 0.3.0. `mount`/`mount_raw` existem só
   como costuras internas.
 - Não passar parâmetro como destino, URL absoluta, `javascript:`, `data:` ou travessia para
   `link`/`Redirect`.

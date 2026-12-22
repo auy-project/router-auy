@@ -1,14 +1,28 @@
 # Uso do `router-auy`
 
-O guia operacional canônico é [`USAGE.md`](../../USAGE.md), na raiz do repositório. Ele cobre
-instalação, superfície v2, path fechado, configuração por `with:`, middleware, entrada e saída
-declaradas, invariantes, cache de assets versionados e verificação.
+O guia operacional é [`USAGE.md`](../../USAGE.md), na raiz do repositório. Ele cobre instalação,
+superfície v2, path fechado, configuração por `with:`, middleware, entrada/saída declaradas,
+invariantes, cache de assets versionados e verificação. Em conflito, vence [`MODULE.md`](../../MODULE.md)
+e o rustdoc.
 
-Complementos neste diretório e em `docs/`:
+## Guias por tarefa
 
-- [`../adr/`](../adr/) — decisões 0001 a 0016: 0004 a 0007 cobrem a superfície `0.2.0`, 0014 o cache de assets versionado, 0015 o corpo em stream com decoder extensível e 0016 a superfície de consumo sem `axum`.
-- [`../ops/README.md`](../ops/README.md) — empacotamento, ensaio de publicação e owners.
+| Guia | Conteúdo |
+|---|---|
+| [`USAGE.md`](../../USAGE.md) | fluxo principal: rota, `Ctx`, política, assets, stream, multipart e storage em resumo |
+| [`storage.md`](storage.md) | upload por capability, stream e orçamento, antivírus na fronteira certa, condicional/range, `Untrusted`/`serve_untrusted_stream`, cache `?v=`, CORS/referrer/CORP e checklist de integração |
+| [`agents.md`](agents.md) | `Surface`, tools, formulários WebMCP e eventos AG-UI derivados do mesmo registry |
+| [`errors.md`](errors.md) | envelope HTTP, `RouteError`, status canônicos e redação de diagnóstico |
+
+## Decisões e operação
+
+- [`../adr/`](../adr/) — decisões 0001 a 0017; 0004 a 0007 cobrem a superfície `0.2.0`, 0014 o
+  cache de assets versionado, 0015 o corpo em stream com decoder extensível, 0016 a superfície de
+  consumo sem `axum` e 0017 a superfície de storage/capabilities, CORS allowlist e `BodyStream`
+  com orçamento de bytes.
+- [`../ops/README.md`](../ops/README.md) — empacotamento, tag, publicação e owners.
 - [`../evidence/README.md`](../evidence/README.md) — o que foi medido e o que ficou `not_run`.
 - [`../README.md`](../README.md) — mapa geral da documentação.
 
-Não duplique receitas aqui: `USAGE.md` é o dono do texto de uso e `MODULE.md` vence em conflito.
+Não duplique receitas aqui: `USAGE.md` é o dono do texto de uso, os guias acima aprofundam uma
+tarefa e `MODULE.md` fecha o contrato.

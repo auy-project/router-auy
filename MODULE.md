@@ -25,12 +25,16 @@ public:
     - ErrorEnvelope
     - OperationId
     - CsrfRoute
+    - ReferrerPolicy
+    - CrossOriginResourcePolicy
     - SecurityHeaders
     - PathParams
     - ETag
     - Asset
     - AssetVersion
     - DetectedType
+    - Untrusted
+    - serve_untrusted_stream
     - untrusted_file
     - AssetKey
     - AssetSource
@@ -39,6 +43,8 @@ public:
     - OriginPolicy
     - CookiePolicy
     - Conditional
+    - ByteRange
+    - RangeDecision
     - Authorizer
     - CsrfConfig
     - RateLimiter
@@ -94,6 +100,11 @@ invariants:
     test: etag_is_per_url_and_304_keeps_baseline_headers
     oracle: derived
     counterexample: "Resposta 304 sem Content-Security-Policy, ou com o ETag de outra URL."
+  - id: route.security.route_policy
+    rule: "Referrer-Policy e CORP declarados na rota vencem o handler e o default do app em sucesso e erro; handler não enfraquece o baseline."
+    test: capability_route_skips_csrf_and_applies_route_policies
+    oracle: derived
+    counterexample: "Handler escreve Referrer-Policy unsafe-url/CORP same-origin e a resposta mantém o valor; erro da rota perde no-referrer."
   - id: route.cookie.declared
     rule: "Set-Cookie só existe para o cookie declarado na política, com __Host-, Secure, HttpOnly, Path=/ e SameSite; sem política, nenhum cookie."
     test: set_cookie_without_policy_is_rejected
@@ -120,11 +131,11 @@ invariants:
     oracle: derived
     counterexample: "GET /assets/../segredo.txt ou /assets/chave-ausente.css serve arquivo do disco."
   - id: asset.cache.immutable
-    rule: "Sem `AssetVersion`, `CachePlan::public` limita-se a 86400 s e falha acima disso em compilação; com hash canônico gerado pelo router, `CachePlan::asset` permite 1 ano imutável (`public, max-age=31536000, immutable`). A URL do asset precisa do `?v=` exato."
-    test: unversioned_asset_is_not_served
+    rule: "Sem `AssetVersion`, `CachePlan::public` limita-se a 86400 s e falha acima disso em compilação; com hash canônico (`AssetVersion::from_bytes`/`from_digest`), `CachePlan::asset`/`versioned_cache` permitem 1 ano imutável (`public, max-age=31536000, immutable`) e a URL precisa do `?v=` exato."
+    test: unversioned_asset_is_not_served, etag_is_content_identity
     counterexample: "CachePlan::public com 90000 s, struct literal de consumidor com immutable=true, ou CSS trocado na mesma URL com `max-age=31536000`: os dois primeiros são recusados em compilação; o terceiro recebe `404` porque o `?v=` não casa."
   - id: asset.range.single
-    rule: "Range responde uma única faixa com Content-Range; multi-faixa é ignorada (200 completo) e início além do conteúdo é 416."
+    rule: "`evaluate_range`/`ByteRange` respondem uma única faixa com Content-Range; multi-faixa e If-Range divergente devolvem 200, e início além do conteúdo é 416 com `unsatisfiable_content_range`."
     test: asset_conditional_range_and_head
     oracle: derived
     counterexample: "Range bytes=0-1,5-6 devolve 206 parcial, ou bytes=99999- devolve 200."
@@ -144,20 +155,20 @@ invariants:
     oracle: derived
     counterexample: "RouteSpec com AUTH=Public, sem max-age e sem Last-Modified, passa no boot."
   - id: route.csrf.exempt
-    rule: "Isenção de CSRF é nomeada: exige motivo escrito e allowlist de origem, e nunca vale com cookie de sessão."
-    test: csrf_exemption_refuses_session_cookie
+    rule: "Isenção de CSRF é nomeada: `Exempt` exige motivo e allowlist de origem; `Capability` exige motivo, `auth = public` e nenhum cookie de sessão; ambas nunca valem com cookie de sessão."
+    test: csrf_exemption_refuses_session_cookie, csrf_capability_requires_public_auth_without_origin_allowlist
     oracle: derived
-    counterexample: "Rota com cookie de sessão e isenção de CSRF sem motivo nem origem aceita POST cross-origin."
+    counterexample: "Rota com cookie de sessão e isenção de CSRF sem motivo nem origem aceita POST cross-origin; capability com `auth = authenticated` sobe no boot."
   - id: route.test_name
     rule: "O nome de teste deriva do id da operação e ids que colidam depois da sanitização são recusados no registry."
     test: colliding_test_names_are_rejected
     oracle: derived
     counterexample: "user.show e user_show geram o mesmo nome de teste e os dois entram no registry."
   - id: route.untrusted.detected_type
-    rule: "Conteúdo de usuário só sai por untrusted::untrusted_file: tipo detectado nos bytes (allowlist fechada), nosniff, CSP sandbox, disposição explícita (inline só para mídia renderizável sem script; documento e zip sempre attachment) e nome do cliente apenas sanitizado."
-    test: magic_bytes_are_the_only_source_of_type, documents_download_and_media_is_inline, client_name_is_sanitized_and_extension_comes_from_detected_type
+    rule: "Conteúdo de usuário só sai por `untrusted_file`, `Untrusted` ou `serve_untrusted_stream`: tipo detectado nos bytes (allowlist fechada), nosniff, CSP sandbox, disposição explícita, nome sanitizado e `Repr-Digest` da representação completa; stream não recalcula digest."
+    test: magic_bytes_are_the_only_source_of_type, documents_download_and_media_is_inline, client_name_is_sanitized_and_extension_comes_from_detected_type, stream_response_keeps_metadata_without_recomputing
     oracle: derived
-    counterexample: "Arquivo PDF é servido inline com nome .html escolhido pelo cliente; SVG serve como imagem."
+    counterexample: "Arquivo PDF é servido inline com nome .html escolhido pelo cliente; stream recalcula digest por range; SVG serve como imagem."
   - id: route.untrusted.active_content
     rule: "HTML, SVG e JavaScript não têm variante detectada: conteúdo ativo nunca é servido pelo caminho de conteúdo de usuário."
     test: active_content_has_no_variant
@@ -169,10 +180,10 @@ invariants:
     oracle: derived
     counterexample: "Peer não confiável apresenta `Forwarded: for=203.0.113.9` e o router troca o IP do cliente."
   - id: route.cors.declaration
-    rule: "CORS deriva de `OriginPolicy`: credenciais e headers legíveis só com origem permitida; preflight de método não registrado mantém `204`/`Allow` sem `Access-Control-Allow-Origin` nem `Allow-Methods`."
-    test: cors_credentials_and_readable_headers_follow_the_declaration, preflight_with_unregistered_method_omits_cors_grant
+    rule: "CORS deriva de `OriginPolicy`: credenciais, headers legíveis e `cors_allow_headers` só com origem permitida; preflight de método não registrado ou header fora da allowlist mantém `204`/`Allow` sem `Allow-Origin`/`Allow-Methods`/`Allow-Headers`."
+    test: cors_credentials_and_readable_headers_follow_the_declaration, preflight_with_unregistered_method_omits_cors_grant, preflight_grants_only_declared_request_headers
     oracle: derived
-    counterexample: "Preflight com `Access-Control-Request-Method: DELETE` recebe grant de origem em rota que só registra GET."
+    counterexample: "Preflight com `Access-Control-Request-Method: DELETE` ou `Access-Control-Request-Headers: x-evil` recebe grant em rota que só registra GET/content-type."
   - id: route.asset.repr_digest
     rule: "Assets e conteúdo não confiável emitem `Repr-Digest: sha-256=:<base64>:` da representação completa, calculado no boot para `Asset`; `206` não troca o digest pelo do range e `Content-Digest` não entra."
     test: etag_is_content_identity, asset_conditional_range_and_head
@@ -279,11 +290,10 @@ invariants:
     oracle: derived
     counterexample: "Decoder customizado é ignorado ou altera a decodificação padrão das outras rotas."
   - id: route.body.stream
-    rule: "Ctx::body_stream expõe frames do corpo sob o orçamento da rota, sem bufferizar a representação inteira."
-    test: body_stream_yields_frames
+    rule: "Ctx::body_stream expõe frames sem bufferizar; cada frame conta contra BUDGET.body_bytes e o excesso devolve BodyTooLarge/413, encerrando o stream."
+    test: body_stream_yields_frames, body_stream_enforces_route_budget
     oracle: derived
-    counterexample: "Stream exige mount_raw ou carrega o corpo inteiro em memória antes do handler."
-
+    counterexample: "Stream exige mount_raw, carrega o corpo inteiro em memória antes do handler ou aceita frame acima de body_bytes."
   - id: route.ctx.rejection
     rule: "Ctx<R> só é extractor quando a rejeição de R::Params converte em RouteError."
     test: ctx_rejection_not_route_error
@@ -360,10 +370,10 @@ invariants:
     oracle: derived
     counterexample: "Middleware pendurado ignora TIMEOUT e não ocupa max_concurrent."
   - id: route.cache.vary_aware
-    rule: "Validador de cache inclui Vary e os valores atuais desses headers; HANDLER_CACHE emite Vary."
-    test: validator_covers_declared_vary_values_in_stable_order
+    rule: "Validador de cache inclui Vary e os valores atuais desses headers; HANDLER_CACHE emite Vary e força Cache-Control: no-store em erro/redirect."
+    test: validator_covers_declared_vary_values_in_stable_order, handler_cache_keeps_vary
     oracle: derived
-    counterexample: "If-None-Match da variante A devolve 304 para a variante B."
+    counterexample: "If-None-Match da variante A devolve 304 para a variante B; erro com HANDLER_CACHE herda cache público."
   - id: route.asset.document_response
     rule: "Documento selado com HANDLER_CACHE usa Asset::document_response: ETag/Repr-Digest/Content-Length, 200/304/412 e HEAD derivado sem lógica condicional no consumidor."
     test: document_response_covers_conditional_head_and_digest
@@ -447,23 +457,19 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 
 - Enforced: registry fechado, origem/CSRF/IP antes do handler, `Set-Cookie` declarado, validador por URL, `HEAD` equivalente, orçamento de eventos e concorrência até o fim do corpo, CSP tipada com nonce entregue ao handler, `link` validado, efeito consequente só com ledger de confirmação, `OPTIONS`/`Allow` automáticos, redirects tipados, `Retry-After` e `WWW-Authenticate` declarados, `_method` opt-in, arquivos especiais em registro fechado, `/sw.js` revalidado, teapot opt-in.
 - Not enforced (limite conhecido): o primeiro extractor do handler ser `R::Params`. `axum::Handler` não expõe a aridade antes da inferência, então `Path<String>` ainda compila; a restrição exige reimplementar o despacho do `axum` ou um lint de consumidor. `Body`, `Query` e `Output` são declarados em `RouteSpec` e decodificados/projetados pelo adaptador antes do handler e da resposta.
-- Sem `index.json`, golden ou sidecar: são derivados do CLI AIOA (`auy gen`), que não existe neste
-  ambiente. Não são editados à mão.
-- Sem `ctx` do CLI AIOA: `commands.context` é `./tools/verify.sh --json`, que imprime o catálogo de gates em JSON; não é `ctx --brief` (≤ 12.288 bytes, < 1 s). As oito perguntas e o orçamento seguem `not_run` (dono `auy-router`).
+- Sem `index.json`, golden/sidecar ou `ctx` do CLI AIOA (`auy gen` ausente): derivados não são editados à mão; `commands.context` é `./tools/verify.sh --json` (catálogo de gates, não `ctx --brief`), e as oito perguntas/orçamento seguem `not_run` (dono `auy-router`).
 
 ## Estado de publicação
 
-- Versão `0.1.0`: base anterior, não publicada; sem baseline no crates.io.
-- Versão `0.2.0`: quebra total em relação a `0.1.0`, ainda não publicada.
-- Versão `0.2.1`: superfície de consumo sem `axum` (ADR 0016), `Body`/`Request`/`Response`, `response::{empty, text, html}`, `Ctx::state::<S>()`, `Ctx::header(name)` e `BodyStream`; tag `v0.2.1` pendente, upload não realizado.
-- Grafo publicado na ordem folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`. O parser/codegen vive no módulo privado `codegen` de `router-auy-macros`; o consumidor declara só `router-auy`. Enquanto `router-auy-macros` não estiver no registry, `pkg.check` e `pkg.dry_run` ficam `not_run` com dono `release`.
-- Upload ao crates.io não realizado nesta sessão; procedimento em [`docs/ops/README.md`](docs/ops/README.md).
-- Evidência do que foi medido e do que não foi em [`docs/evidence/README.md`](docs/evidence/README.md).
+- `0.1.0` é base histórica não publicada; `0.2.0` e `0.2.1` foram publicadas no crates.io em 2026-12-21 (superfície v2 e consumo sem `axum`).
+- `0.3.0` prepara storage/capabilities (ADR 0017), CORS allowlist, `CsrfRoute::Capability`, stream budget e helpers HTTP; tag `v0.3.0` e upload pendentes nesta sessão.
+- Grafo folha → raiz: `commons-auy`, `router-auy-macros`, `router-auy`; o companion precisa estar no registry antes da superfície, então `pkg.check`/`pkg.dry_run` ficam `not_run` até publicar `router-auy-macros 0.3.0`; procedimento em [`docs/ops/README.md`](docs/ops/README.md).
+- Evidência do medido e do não medido em [`docs/evidence/README.md`](docs/evidence/README.md).
 
 ## Contratos: origem e posse
 
-- `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido). `CacheClass` continua nomeado no crate de origem.
-- `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto: não é superfície pública do router. `diagnostic::Code::try_new` valida códigos apenas no teste de `error.rs`: também não é reexportado.
+- `pub use` de `commons_auy`: `contract::Visibility` é `pub use commons_auy::cache::CacheClass as Visibility` (o enum local foi removido); `CacheClass` continua nomeado no crate de origem.
+- `spec::digest` entra em `asset.rs` por `use` interno para o hash do manifesto (não é superfície pública); `diagnostic::Code::try_new` valida códigos só no teste de `error.rs` e também não é reexportado.
 - Próprios do router: `RouteSpec`, `RouteRegistry`, `RouteEntry`, `OperationId`, `PathParams`, `sealed::Sealed`, `Routes`, `App`, `Ctx`, `RouteResult`, `ResponsePolicy`, `CookiePolicy`, `Csp`, `CachePlan`, `ETag`, `Authorizer`, `CsrfConfig`, `RateLimiter`, `NonceSource`, `ConfirmationLedger`, `EffectRequest`/`EffectDecision`, `Asset`/`AssetKey`/`AssetSource`/`AssetVersion`, `Redirect`, `Teapot` e `SpecialFile`. Justificativa: são decisão de rota, autoridade por requisição e projeção `axum`, que não existem em `commons_auy`; só a política de cache reutilizável (`Visibility`/`CacheClass`) foi absorvida.
 
 ## Telemetria
@@ -474,21 +480,17 @@ O contrato não conhece `axum`; a projeção vive atrás da feature `axum-adapte
 
 - `./tools/verify.sh` (sem `--strict`) é o gate local disponível: falhas acumuladas e `not_run` com dono e `required_at`. `--strict` promove esses `not_run` a falha e hoje encerra `false` por desenho; não é usado como selo de pronto.
 - `size.file_length` é gate executável: `tools/check-file-length.sh` falha qualquer arquivo editável acima de 500 linhas, inclusive testes, exemplos e documentação; gerados e lockfiles ficam de fora. Decisão em [ADR 0012](docs/adr/0012-limite-de-500-linhas-por-arquivo.md).
-- `csp = inline` emite `Csp::INLINE`: `'unsafe-inline'` em `script-src` sem nonce nem hash de script, para operação explicitamente declarada. O default continua `Csp::STRICT`; HTML selado com SRI usa `Csp::STATIC`; ADR 0013 registra o tradeoff.
-- Cache com hash canônico permite o preset de 1 ano imutável (`CachePlan::asset`/`ASSET_CACHE`); sem hash o teto é 86400 s e a macro recusa prazo maior. Decisão em [ADR 0014](docs/adr/0014-hash-de-invalidacao-para-cache-longo.md) e na norma global `docs/17`.
-- Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; a feature `multipart` é companion opcional. O limite efetivo é `BUDGET.body_bytes` (default 1 MB): `decode_declared` injeta `DefaultBodyLimit::max(limit)` antes da extração, substituindo os 2 MB do axum; acima dele a resposta é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md). Cobertura: `body_stream_yields_frames`, `body_decoder_is_used`, `multipart_decoder_respects_route_budget_over_axum_default` e `multipart_decoder_rejects_body_over_route_budget`.
-- Gate de módulo/golden/CLI: `not_run`. Dono `auy-router`; `auy gen`/`ctx`/`verify` do CLI AIOA não existem neste workspace; nenhum derivado é editado à mão.
-- `OperationId` local: dono `auy-router`. Precisa de ADR e de construtor `const` em `commons_auy::operation` antes de virar reexport; este diff não move o tipo.
-- Atalhos de macro com autoridade implícita: **resolvido em 0.2.0** pela [ADR 0004](docs/adr/0004-superficie-v2-atributos.md). `#[route]` fecha auth por default e toda abertura é explícita; `get_route!`/`route!` saíram da superfície.
-- Feature `axum-adapter`: dono `auy-router`. `--no-default-features` remove macros, adaptador, `Ctx` e `serve`; validar com `cargo check -p router-auy --no-default-features`.
+- `csp = inline` (`Csp::INLINE`) e cache com hash canônico (`CachePlan::asset`/`ASSET_CACHE`, teto 86400 s sem hash; macro recusa prazo maior) seguem ADR 0013/0014 e `docs/17`.
+- Corpo em stream por `Ctx::body_stream()` e decoder por rota via `RouteSpec::BODY_DECODER`/`#[route(body_decoder = ...)]`; `multipart` é companion opcional. `BUDGET.body_bytes` (default 1 MB) é aplicado por `DefaultBodyLimit::max` antes da extração e cobrado por frame no `BodyStream`; excesso é `413`. Decisão em [ADR 0015](docs/adr/0015-corpo-em-stream-e-decoder-extensivel.md); cobertura em `body_stream_yields_frames`, `body_stream_enforces_route_budget`, `body_decoder_is_used` e testes multipart de budget.
+- Gate de módulo/golden/CLI e `OperationId` local: `not_run` (dono `auy-router`; CLI AIOA ausente; `OperationId` precisa de ADR e construtor `const` em `commons_auy::operation` antes de reexport).
+- **0.2.0** resolveu atalhos de macro com autoridade implícita ([ADR 0004](docs/adr/0004-superficie-v2-atributos.md)); `axum-adapter` é feature opcional: `--no-default-features` remove macros, adaptador, `Ctx` e `serve` (validar com `cargo check -p router-auy --no-default-features`).
 
 ## Como mudar
 - Nova operação: `#[route]` com newtype de parâmetros e política declarada; handler com `Ctx<R>`; link gerado pelo tipo.
 - Nova propriedade de método: `MethodProperties` é a única fonte; nunca repetir `matches!`.
 - Novo arquivo especial: variante de `SpecialPath` com `MediaType` fixo; bytes do build, nunca disco.
 - Novo redirecionamento: `RedirectKind`, com `Location` sempre de `RouteSpec`/`PathParams`.
-- Novo header: política canônica no adaptador, ADR com população afetada e teste de ordem/golden.
-- Novo header operacional: `with_response_headers([...])` com par validado; baseline é protegido e header do handler prevalece.
+- Novo header: política canônica no adaptador, ADR com população afetada e teste de ordem/golden; header operacional via `with_response_headers`, baseline protegido e handler prevalece.
 - Nova regra de cache: `public.cache` no manifesto do módulo consumidor; o router gera `AssetVersion` para assets e deriva `ETag`/`Vary` para respostas, sem inventar validador para resposta privada.
 
 ## Não fazer

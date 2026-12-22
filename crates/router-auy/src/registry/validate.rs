@@ -102,7 +102,7 @@ fn validate_entry_inner(entry: &RouteEntry) -> Result<(), RouteError> {
                 reason: "isenção de CSRF sem motivo",
             });
         }
-        if entry.origins().allowed().is_empty() {
+        if entry.csrf().is_exempt() && entry.origins().allowed().is_empty() {
             return Err(RouteError::PolicyMismatch {
                 op,
                 reason: "isenção de CSRF exige allowlist de origem",
@@ -112,6 +112,12 @@ fn validate_entry_inner(entry: &RouteEntry) -> Result<(), RouteError> {
             return Err(RouteError::PolicyMismatch {
                 op,
                 reason: "isenção de CSRF não vale com cookie de sessão",
+            });
+        }
+        if entry.csrf().is_capability() && entry.auth() != AuthRequirement::Public {
+            return Err(RouteError::PolicyMismatch {
+                op,
+                reason: "rota capability exige auth public",
             });
         }
     }

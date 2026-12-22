@@ -6,8 +6,8 @@ use http::Method;
 use serde::de::DeserializeOwned;
 
 use super::{
-    AuthRequirement, BodyDecoder, Budget, CachePlan, CookiePolicy, Csp, EffectClass, FormMethod,
-    OperationId, OriginPolicy, PathParams, Project,
+    AuthRequirement, BodyDecoder, Budget, CachePlan, CookiePolicy, CrossOriginResourcePolicy, Csp,
+    EffectClass, FormMethod, OperationId, OriginPolicy, PathParams, Project, ReferrerPolicy,
 };
 
 /// Selo convencional do contrato.
@@ -51,6 +51,10 @@ pub trait RouteSpec: sealed::Sealed + Sized {
     const HEAD_STATIC: bool = false;
     /// Política de CSP derivada no adaptador.
     const CSP: Csp = Csp::STRICT;
+    /// `Referrer-Policy` da resposta desta operação.
+    const REFERRER_POLICY: ReferrerPolicy = ReferrerPolicy::StrictOriginWhenCrossOrigin;
+    /// Sobrescreve o CORP do app para esta operação.
+    const CROSS_ORIGIN_RESOURCE_POLICY: Option<CrossOriginResourcePolicy> = None;
     /// Headers que variam a resposta.
     const VARY: &'static [&'static str] = &[];
     /// Cookie de sessão.

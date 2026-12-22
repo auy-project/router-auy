@@ -8,11 +8,14 @@ use std::time::UNIX_EPOCH;
 
 use commons_auy::auy_trace;
 
-use http::header::{IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_UNMODIFIED_SINCE};
+use http::header::{
+    IF_MATCH, IF_MODIFIED_SINCE, IF_NONE_MATCH, IF_RANGE, IF_UNMODIFIED_SINCE, RANGE,
+};
 use http::{HeaderMap, HeaderValue, Method, Request};
 
 use super::headers::ResponsePolicy;
 use crate::contract::{Conditional, ETag};
+use crate::error::RouteError;
 
 /// Avalia pré-condições antes do caso de uso.
 ///
@@ -21,7 +24,8 @@ use crate::contract::{Conditional, ETag};
 /// para comparar. `If-None-Match: *` também segue adiante: a existência do
 /// recurso só o caso de uso conhece, e um `304` inventado esconderia o `404`.
 /// Para uma representação cuja existência já é conhecida, use
-/// `evaluate_conditional_asset`: lá `If-None-Match: *` decide `304`/`412`.
+/// [`evaluate_conditional_representation`]: lá `If-None-Match: *` decide
+/// `304`/`412`.
 pub fn evaluate_conditional<B>(
     request: &Request<B>,
     policy: &ResponsePolicy,
@@ -38,15 +42,19 @@ pub fn evaluate_conditional<B>(
     })
 }
 
-#[cfg(feature = "axum-adapter")]
 /// Avalia pré-condições para uma representação cuja existência é conhecida.
-pub fn evaluate_conditional_asset(
+///
+/// `If-None-Match: *` decide `304`/`412`; o validador pode ser de storage,
+/// banco ou asset — a regra HTTP é a mesma.
+pub fn evaluate_conditional_representation(
     method: &Method,
     headers: &HeaderMap,
     etag: &ETag,
     last_modified: Option<u64>,
 ) -> Conditional {
-    evaluate_conditional_parts(method, headers, Some(etag), last_modified, true)
+    auy_trace!(public, "route", "route.policy.evaluate_conditional", {
+        evaluate_conditional_parts(method, headers, Some(etag), last_modified, true)
+    })
 }
 
 fn evaluate_conditional_parts(
@@ -150,6 +158,120 @@ pub enum RangeSpec {
     From(u64),
     /// `-suffix` últimos bytes.
     Suffix(u64),
+}
+
+/// Intervalo inclusivo de bytes de uma representação conhecida.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ByteRange {
+    start: u64,
+    end: u64,
+}
+
+impl ByteRange {
+    /// Constrói um intervalo inclusivo válido.
+    #[must_use]
+    pub const fn new(start: u64, end: u64) -> Option<Self> {
+        if start <= end {
+            Some(Self { start, end })
+        } else {
+            None
+        }
+    }
+
+    /// Primeiro byte (inclusivo).
+    #[must_use]
+    pub const fn start(self) -> u64 {
+        self.start
+    }
+
+    /// Último byte (inclusivo).
+    #[must_use]
+    pub const fn end(self) -> u64 {
+        self.end
+    }
+
+    /// Quantidade de bytes do intervalo.
+    #[must_use]
+    pub const fn byte_len(self) -> u64 {
+        self.end.saturating_sub(self.start).saturating_add(1)
+    }
+
+    /// `Content-Range: bytes inicio-fim/total`.
+    pub fn content_range(self, total: u64) -> Result<HeaderValue, RouteError> {
+        HeaderValue::from_str(&format!("bytes {}-{}/{}", self.start, self.end, total)).map_err(
+            |_| RouteError::InvalidRequest {
+                reason: "content-range inválido",
+            },
+        )
+    }
+}
+
+/// Decisão de `Range` para uma representação de tamanho conhecido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeDecision {
+    /// Representação completa (`200`).
+    Full,
+    /// Uma única faixa (`206`).
+    Partial(ByteRange),
+    /// `416` com `Content-Range: bytes */total`.
+    Unsatisfiable,
+}
+
+/// Avalia `Range` e `If-Range` contra o `ETag` forte da representação.
+///
+/// Multi-faixa é ignorada (`Full`), como no asset do router; `If-Range` que
+/// não casa devolve a representação completa; faixa inválida ou fora devolve
+/// [`RangeDecision::Unsatisfiable`].
+pub fn evaluate_range(headers: &HeaderMap, etag: &ETag, length: u64) -> RangeDecision {
+    auy_trace!(public, "route", "route.policy.evaluate_range", {
+        evaluate_range_inner(headers, etag, length)
+    })
+}
+
+fn evaluate_range_inner(headers: &HeaderMap, etag: &ETag, length: u64) -> RangeDecision {
+    let Some(value) = headers.get(RANGE) else {
+        return RangeDecision::Full;
+    };
+    if value.to_str().is_ok_and(|text| text.contains(',')) {
+        return RangeDecision::Full;
+    }
+    if !if_range_matches(headers, etag) {
+        return RangeDecision::Full;
+    }
+    if length == 0 {
+        return RangeDecision::Unsatisfiable;
+    }
+    let Ok(text) = value.to_str() else {
+        return RangeDecision::Full;
+    };
+    match parse_range(text, length) {
+        Some(Ok(RangeSpec::FromTo(start, end))) => {
+            ByteRange::new(start, end).map_or(RangeDecision::Unsatisfiable, RangeDecision::Partial)
+        }
+        Some(Ok(RangeSpec::From(start))) => ByteRange::new(start, length.saturating_sub(1))
+            .map_or(RangeDecision::Unsatisfiable, RangeDecision::Partial),
+        Some(Ok(RangeSpec::Suffix(suffix))) => {
+            ByteRange::new(length.saturating_sub(suffix), length.saturating_sub(1))
+                .map_or(RangeDecision::Unsatisfiable, RangeDecision::Partial)
+        }
+        Some(Err(())) => RangeDecision::Unsatisfiable,
+        None => RangeDecision::Full,
+    }
+}
+
+fn if_range_matches(headers: &HeaderMap, etag: &ETag) -> bool {
+    headers.get(IF_RANGE).is_none_or(|value| {
+        value
+            .to_str()
+            .is_ok_and(|text| text.trim().trim_matches('"') == etag.opaque())
+    })
+}
+
+/// `Content-Range` de `416` (`bytes */total`).
+pub fn unsatisfiable_content_range(total: u64) -> Result<HeaderValue, RouteError> {
+    HeaderValue::from_str(&format!("bytes */{total}")).map_err(|_| RouteError::InvalidRequest {
+        reason: "content-range inválido",
+    })
 }
 
 /// `None` significa ignorar o header; `Err(())` significa `416`.

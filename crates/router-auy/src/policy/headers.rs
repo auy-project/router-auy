@@ -8,7 +8,9 @@ use std::fmt::Write as _;
 
 use http::{HeaderName, HeaderValue, header};
 
-use crate::contract::{CachePlan, OperationId, Visibility};
+use crate::contract::{
+    CachePlan, CrossOriginResourcePolicy, OperationId, ReferrerPolicy, Visibility,
+};
 use crate::error::RouteError;
 
 /// Headers de segurança aplicados às respostas do app.
@@ -20,7 +22,8 @@ use crate::error::RouteError;
     reason = "configuração com opções independentes, não estado"
 )]
 pub struct SecurityHeaders {
-    cross_origin: bool,
+    corp: Option<CrossOriginResourcePolicy>,
+    coop: bool,
     permissions: bool,
     hsts: bool,
     include_subdomains: bool,
@@ -29,7 +32,8 @@ pub struct SecurityHeaders {
 impl SecurityHeaders {
     /// Nenhum header extra.
     pub const NONE: Self = Self {
-        cross_origin: false,
+        corp: None,
+        coop: false,
         permissions: false,
         hsts: false,
         include_subdomains: false,
@@ -43,16 +47,40 @@ impl SecurityHeaders {
     /// - `Strict-Transport-Security` de dois anos quando a origem canônica é
     ///   `https`, sem `includeSubDomains` por default.
     pub const MODERN: Self = Self {
-        cross_origin: true,
+        corp: Some(CrossOriginResourcePolicy::SameOrigin),
+        coop: true,
         permissions: true,
         hsts: true,
         include_subdomains: false,
     };
 
-    /// Liga ou desliga os headers cross-origin.
+    /// Liga ou desliga os headers cross-origin (`CORP` e `COOP`).
     #[must_use]
     pub const fn cross_origin(mut self, on: bool) -> Self {
-        self.cross_origin = on;
+        if on {
+            self.corp = Some(CrossOriginResourcePolicy::SameOrigin);
+            self.coop = true;
+        } else {
+            self.corp = None;
+            self.coop = false;
+        }
+        self
+    }
+
+    /// Define a `Cross-Origin-Resource-Policy` do app.
+    ///
+    /// Use `CrossOrigin` em host isolado de conteúdo de usuário que precisa ser
+    /// embutido pelo app; o `COOP` continua sendo controlado à parte.
+    #[must_use]
+    pub const fn cross_origin_resource_policy(mut self, policy: CrossOriginResourcePolicy) -> Self {
+        self.corp = Some(policy);
+        self
+    }
+
+    /// Liga ou desliga o `Cross-Origin-Opener-Policy` de documentos.
+    #[must_use]
+    pub const fn cross_origin_opener_policy(mut self, on: bool) -> Self {
+        self.coop = on;
         self
     }
 
@@ -85,11 +113,13 @@ impl SecurityHeaders {
     pub fn to_headers(self, canonical_origin: Option<&str>) -> SecurityValues {
         let mut always = Vec::new();
         let mut documents = Vec::new();
-        if self.cross_origin {
+        if let Some(corp) = self.corp {
             always.push((
                 HeaderName::from_static("cross-origin-resource-policy"),
-                HeaderValue::from_static("same-origin"),
+                HeaderValue::from_static(corp.as_str()),
             ));
+        }
+        if self.coop {
             documents.push((
                 HeaderName::from_static("cross-origin-opener-policy"),
                 HeaderValue::from_static("same-origin"),
@@ -161,6 +191,8 @@ pub struct ResponsePolicy {
     baseline: Box<[(HeaderName, HeaderValue)]>,
     representation: Box<[(HeaderName, HeaderValue)]>,
     csp: crate::contract::Csp,
+    referrer_policy: ReferrerPolicy,
+    corp: Option<CrossOriginResourcePolicy>,
 }
 
 /// Hash estável (FNV-1a 64) do URI; não é criptográfico e não precisa ser.

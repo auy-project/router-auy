@@ -5,7 +5,8 @@ use quote::{format_ident, quote};
 use syn::{Expr, LitBool, LitInt, LitStr};
 
 use crate::codegen::parser::{
-    AuthOption, BudgetOption, CacheOption, CspOption, EffectOption, FormMethodOption,
+    AuthOption, BudgetOption, CacheOption, CorpOption, CspOption, CsrfOption, EffectOption,
+    FormMethodOption, ReferrerPolicyOption,
 };
 
 pub(super) struct PolicyOptions {
@@ -27,6 +28,10 @@ pub(super) struct PolicyOptions {
     pub(super) indexable: Option<LitBool>,
     pub(super) cors_credentials: Option<LitBool>,
     pub(super) cors_expose: Option<Vec<LitStr>>,
+    pub(super) cors_allow_headers: Option<Vec<LitStr>>,
+    pub(super) csrf: Option<CsrfOption>,
+    pub(super) referrer_policy: Option<ReferrerPolicyOption>,
+    pub(super) corp: Option<CorpOption>,
 }
 
 pub(super) struct PolicyTokens {
@@ -45,6 +50,9 @@ pub(super) struct PolicyTokens {
     pub(super) cookie: TokenStream2,
     pub(super) form_method: TokenStream2,
     pub(super) csp: TokenStream2,
+    pub(super) csrf: TokenStream2,
+    pub(super) referrer_policy: TokenStream2,
+    pub(super) corp: TokenStream2,
 }
 
 struct AccessPolicy {
@@ -130,6 +138,7 @@ fn origins_policy(
     origins: Option<Vec<LitStr>>,
     cors_credentials: Option<LitBool>,
     cors_expose: Option<Vec<LitStr>>,
+    cors_allow_headers: Option<Vec<LitStr>>,
 ) -> TokenStream2 {
     let origins = origins.filter(|origins| !origins.is_empty()).map_or_else(
         || quote!(::router_auy::contract::OriginPolicy::SAME_ORIGIN),
@@ -140,10 +149,48 @@ fn origins_policy(
     } else {
         origins
     };
-    match cors_expose {
+    let origins = match cors_expose {
         Some(headers) => quote!(#origins.with_readable_headers(&[#(#headers),*])),
         None => origins,
+    };
+    match cors_allow_headers {
+        Some(headers) => quote!(#origins.with_allowed_headers(&[#(#headers),*])),
+        None => origins,
     }
+}
+
+fn csrf_policy(csrf: Option<CsrfOption>) -> TokenStream2 {
+    match csrf {
+        None => quote!(::router_auy::contract::CsrfRoute::Inherit),
+        Some(CsrfOption::Exempt(reason)) => {
+            quote!(::router_auy::contract::CsrfRoute::Exempt(#reason))
+        }
+        Some(CsrfOption::Capability(reason)) => {
+            quote!(::router_auy::contract::CsrfRoute::Capability(#reason))
+        }
+    }
+}
+
+fn referrer_policy_policy(policy: Option<ReferrerPolicyOption>) -> TokenStream2 {
+    let ident = format_ident!(
+        "{}",
+        policy
+            .unwrap_or(ReferrerPolicyOption::StrictOriginWhenCrossOrigin)
+            .ident()
+    );
+    quote!(::router_auy::contract::ReferrerPolicy::#ident)
+}
+
+fn corp_policy(corp: Option<CorpOption>) -> TokenStream2 {
+    corp.map_or_else(
+        || quote!(::core::option::Option::None),
+        |corp| {
+            let ident = format_ident!("{}", corp.ident());
+            quote!(::core::option::Option::Some(
+                ::router_auy::contract::CrossOriginResourcePolicy::#ident
+            ))
+        },
+    )
 }
 
 fn limits_policy(
@@ -235,6 +282,10 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
         indexable,
         cors_credentials,
         cors_expose,
+        cors_allow_headers,
+        csrf,
+        referrer_policy,
+        corp,
     } = options;
     let AccessPolicy {
         auth,
@@ -242,7 +293,10 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
         public_cache,
     } = access_policy(method, auth, effect);
     let cache = cache_policy(cache, last_modified, public_cache);
-    let origins = origins_policy(origins, cors_credentials, cors_expose);
+    let origins = origins_policy(origins, cors_credentials, cors_expose, cors_allow_headers);
+    let csrf = csrf_policy(csrf);
+    let referrer_policy = referrer_policy_policy(referrer_policy);
+    let corp = corp_policy(corp);
     let (budget, timeout) = limits_policy(budget, timeout);
     let (vary, preload) = (
         vary.map_or_else(|| quote!(&[]), |values| quote!(&[#(#values),*])),
@@ -269,5 +323,8 @@ pub(super) fn policy_tokens(method: &str, options: PolicyOptions) -> PolicyToken
         cookie,
         form_method,
         csp,
+        csrf,
+        referrer_policy,
+        corp,
     }
 }

@@ -1,0 +1,35 @@
+# Erros e status HTTP
+
+`RouteError` é `non_exhaustive` e cobre registry, manifesto, origem, CSRF, autenticação, request,
+corpo, limite, path, método, pré-condição e confirmação. O envelope HTTP traz `code`, `message` e
+`retryable`; `RouteError::envelope()` (diagnóstico) acrescenta `reproduce` e `hint`. A resposta
+HTTP nunca expõe comando de reprodução, dica de boot nem path cru.
+
+## Status canônicos
+
+| Situação | Status |
+|---|---|
+| corpo acima do orçamento (`BodyTooLarge`) | `413` |
+| mídia não suportada | `415` |
+| sintaxe inválida de corpo/query | `400` |
+| não autenticado | `401` com `WWW-Authenticate` |
+| origem/CSRF/permissão | `403` |
+| path/operação desconhecida | `404` |
+| método não permitido | `405` com `Allow` |
+| confirmação de efeito pendente | `409` |
+| pré-condição (`If-Match`, `If-Unmodified-Since`) | `412` |
+| limite de taxa/concorrência | `429` |
+| requisição cedo demais / 0-RTT insegura | `425` |
+
+## Regras de composição
+
+- `code` é estável e legível por máquina; `message` não inclui segredo, token de capability,
+  nome de arquivo do cliente sem sanitização nem conteúdo de corpo.
+- `retryable` só é verdadeiro quando a política declarou `Retry-After` ou a condição é
+  transitória; `BodyTooLarge` nunca é `retryable`.
+- Erros de uma rota herdam o `Referrer-Policy` e o `CORP` declarados nela; o baseline global de
+  segurança continua aplicado.
+- Com `HANDLER_CACHE`, erro ou redirect força `Cache-Control: no-store`; um arquivo rejeitado
+  pelo antivírus não pode herdar cache público.
+- Em conteúdo de usuário, bytes fora da allowlist ou tipo ativo (HTML/SVG/JS) viram
+  `415`/`UnsupportedMediaType`, nunca queda silenciosa para `text/html` ou `inline`.

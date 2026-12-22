@@ -1,10 +1,49 @@
 # Changelog
 
 Todas as mudanças notáveis do crate `router-auy`, em termos de quem usa, na ordem SemVer.
-A política está em `project-guidelines/docs/11-publicacao-semver.md`. Nenhuma versão foi
-publicada no crates.io: a tag `v0.2.1` está pendente.
+A política está em `project-guidelines/docs/11-publicacao-semver.md`. `0.2.0` e `0.2.1` foram
+publicadas no crates.io em 2026-12-21; `0.3.0` prepara a superfície de storage.
 
-## [0.2.1] — não publicado
+## [0.3.0] — 2026-12-22
+
+Quebra para `0.2.x`: o preflight CORS deixa de refletir `Access-Control-Request-Headers` e passa a
+exigir allowlist; `CsrfRoute` fica `#[non_exhaustive]` e ganha `Capability`; `BodyStream` impõe o
+orçamento de bytes. Em `0.y.z`, a quebra sobe `y`.
+
+### Adicionado
+
+- Política de segurança por rota: `RouteSpec::REFERRER_POLICY` (default
+  `StrictOriginWhenCrossOrigin`), `RouteSpec::CROSS_ORIGIN_RESOURCE_POLICY` (`Option`),
+  `#[route(..., referrer_policy = ..., corp = ...)]`, `ReferrerPolicy` e
+  `CrossOriginResourcePolicy`; override vale também em erros da rota e vence o handler.
+  `SecurityHeaders::cross_origin_resource_policy(...)` e `cross_origin_opener_policy(...)`.
+- CORS declarativo: `OriginPolicy::with_allowed_headers(...)`, `cors_allow_headers = [...]` e
+  validação de header no preflight; `Access-Control-Allow-Headers` só sai da allowlist.
+- Capability de upload: `CsrfRoute::Capability("motivo")` e `#[route(..., csrf = capability(...))]`;
+  rota pública, sem cookie de sessão, sem exigir allowlist de origem; se `Origin` vier, a
+  allowlist continua obrigatória.
+- Conteúdo não confiável em stream: `untrusted::Untrusted` (headers a partir de tipo, nome,
+  `length` e `repr_digest` opcionais) e `serve_untrusted_stream` para `200` sem bufferizar nem
+  recalcular digest; `Untrusted::headers`/`apply_headers` para `206`/`304`/`416`.
+- Helpers HTTP públicos para storage: `evaluate_conditional_representation`, `ByteRange`,
+  `RangeDecision`, `evaluate_range` e `unsatisfiable_content_range`; `AssetVersion::from_digest`,
+  `asset::versioned_cache` e `asset::ASSET_CACHE`.
+- `Ctx::body_stream()` cobra `BUDGET.body_bytes` por frame e devolve `RouteError::BodyTooLarge`
+  ao ultrapassar o limite, encerrando o stream.
+- Resposta de erro ou redirect com `HANDLER_CACHE` recebe `Cache-Control: no-store`.
+- ADR 0017 registra a superfície para storage, capabilities e stream.
+
+### Mudado
+
+- `SecurityHeaders::cross_origin(bool)` passa a ligar/desligar `CORP` e `COOP` em conjunto;
+  `cross_origin_resource_policy` e `cross_origin_opener_policy` controlam cada um à parte.
+- Preflight CORS só concede `Access-Control-Allow-Origin`/`Methods`/`Headers` quando origem,
+  método e todos os headers pedidos foram declarados; o middleware não duplica CORS no
+  `OPTIONS` de preflight.
+- `Adapters` aplicam `Referrer-Policy` da rota em respostas de sucesso e de erro; `CORP` da rota
+  sobrescreve o default global.
+
+## [0.2.1] — 2026-12-21, publicado
 
 ### Adicionado
 
@@ -18,7 +57,7 @@ publicada no crates.io: a tag `v0.2.1` está pendente.
 - `untrusted_file` e `Asset::document_response` devolvem `Response` do router; exemplos e documentação de consumo (README, USAGE, SKILL, llms e `examples/minimal.rs`) não citam `axum::` nem exigem a dependência `axum`.
 - `futures-core` entra como dependência opcional da feature `axum-adapter` para o contrato `Stream` de `BodyStream`.
 
-## [0.2.0] — não publicado
+## [0.2.0] — 2026-12-21, publicado
 
 Quebra total em relação a `0.1.0`.
 

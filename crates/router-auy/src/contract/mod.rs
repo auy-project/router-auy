@@ -13,6 +13,7 @@ pub(crate) mod csp;
 pub(crate) mod etag;
 pub(crate) mod method;
 pub(crate) mod params;
+pub(crate) mod security;
 pub(crate) mod spec;
 
 /// Aliás do contrato canônico de cache: a classe é a mesma, sem segundo enum.
@@ -28,6 +29,7 @@ pub use method::{
     AuthRequirement, Budget, CsrfRoute, EffectClass, FormMethod, MethodProperties, OriginPolicy,
 };
 pub use params::{BytesBody, EmptyBody, OperationId, PathParams, Project};
+pub use security::{CrossOriginResourcePolicy, ReferrerPolicy};
 pub use spec::RouteSpec;
 #[doc(hidden)]
 pub use spec::sealed;

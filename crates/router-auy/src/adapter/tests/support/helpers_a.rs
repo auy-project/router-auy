@@ -293,7 +293,8 @@ impl RouteSpec for CrossOrigin {
     const METHOD: Method = Method::GET;
     const AUTH: AuthRequirement = AuthRequirement::Public;
     const EFFECT: EffectClass = EffectClass::ReadOnly;
-    const ORIGINS: OriginPolicy = OriginPolicy::new(&["https://api.example"]);
+    const ORIGINS: OriginPolicy =
+        OriginPolicy::new(&["https://api.example"]).with_allowed_headers(&["content-type"]);
     type Params = ItemParams;
     type Body = ();
     type Query = ();

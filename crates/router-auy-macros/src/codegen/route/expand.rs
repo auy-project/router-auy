@@ -44,6 +44,10 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
         indexable,
         cors_credentials,
         cors_expose,
+        cors_allow_headers,
+        csrf,
+        referrer_policy,
+        corp,
     } = args;
     let PolicyTokens {
         auth,
@@ -61,6 +65,9 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
         cookie,
         form_method,
         csp,
+        csrf,
+        referrer_policy,
+        corp,
     } = policy_tokens(
         &method,
         PolicyOptions {
@@ -82,6 +89,10 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
             indexable,
             cors_credentials,
             cors_expose,
+            cors_allow_headers,
+            csrf,
+            referrer_policy,
+            corp,
         },
     );
     if body_decoder.is_some() && body.is_none() {
@@ -182,6 +193,11 @@ pub(crate) fn expand(args: RouteArgs, mut item: ItemStruct) -> Result<TokenStrea
             const VARY: &'static [&'static str] = #vary;
             const COOKIE: ::router_auy::contract::CookiePolicy = #cookie;
             const CSP: ::router_auy::contract::Csp = #csp;
+            const CSRF: ::router_auy::contract::CsrfRoute = #csrf;
+            const REFERRER_POLICY: ::router_auy::contract::ReferrerPolicy = #referrer_policy;
+            const CROSS_ORIGIN_RESOURCE_POLICY: ::core::option::Option<
+                ::router_auy::contract::CrossOriginResourcePolicy
+            > = #corp;
             const CONTENT_TYPE: &'static str = #content_type;
             const HEAD_STATIC: bool = #head_static;
             const HANDLER_CACHE: bool = #handler_cache;

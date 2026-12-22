@@ -60,7 +60,7 @@ impl<S> Routes<S> {
             let session_ride = !entry.policy().cookie().is_none()
                 || (entry.auth() == AuthRequirement::Authenticated
                     && !MethodProperties::of(entry.method()).safe);
-            if session_ride && !entry.csrf().is_exempt() && self.csrf.is_none() {
+            if session_ride && !entry.csrf().skips_csrf() && self.csrf.is_none() {
                 return Err(RouteError::UnsafeManifest {
                     reason: "rota com sessão sem CSRF",
                 });
@@ -286,6 +286,8 @@ impl<S> Routes<S> {
                         .map(str::trim);
                     let cors_method_ok =
                         cors_method_allowed(methods.map(Vec::as_slice), requested_method);
+                    let is_preflight =
+                        request.method() == Method::OPTIONS && requested_method.is_some();
                     let origin = policy
                         .and_then(|_| request.headers().get(header::ORIGIN))
                         .cloned();
@@ -300,6 +302,7 @@ impl<S> Routes<S> {
                     let mut response = next.run(request).await;
                     if let Some(policy) = policy
                         && cors_method_ok
+                        && !is_preflight
                     {
                         let origin_text = origin.as_ref().and_then(|value| value.to_str().ok());
                         cors_headers(response.headers_mut(), policy, origin_text);

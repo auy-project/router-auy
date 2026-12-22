@@ -74,6 +74,8 @@ impl ResponsePolicy {
             baseline: Box::default(),
             representation: Box::default(),
             csp,
+            referrer_policy: R::REFERRER_POLICY,
+            corp: R::CROSS_ORIGIN_RESOURCE_POLICY,
         };
         policy.baseline = policy.build_baseline();
         policy.representation = policy.build_representation()?;
@@ -140,6 +142,20 @@ impl ResponsePolicy {
         self.csp
     }
 
+    /// `Referrer-Policy` declarada pela operação.
+    #[must_use]
+    pub const fn referrer_policy(&self) -> crate::contract::ReferrerPolicy {
+        self.referrer_policy
+    }
+
+    /// CORP específico da operação, quando sobrescreve o default do app.
+    #[must_use]
+    pub const fn cross_origin_resource_policy(
+        &self,
+    ) -> Option<crate::contract::CrossOriginResourcePolicy> {
+        self.corp
+    }
+
     /// Validador da representação para este URI, quando a rota tem um.
     ///
     /// Sem headers, usa apenas o URI. É a forma compatível com chamadas que
@@ -186,7 +202,7 @@ impl ResponsePolicy {
             (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
             (
                 REFERRER_POLICY,
-                HeaderValue::from_static("strict-origin-when-cross-origin"),
+                HeaderValue::from_static(self.referrer_policy.as_str()),
             ),
         ];
         // X-Frame-Options não sabe expressar allowlist; com origens expostas ele
@@ -248,10 +264,17 @@ impl ResponsePolicy {
             for (name, value) in &*self.baseline {
                 response.headers_mut().insert(name.clone(), value.clone());
             }
-            if !self.handler_cache {
+            if self.handler_cache {
+                if !status.is_success() && !status.is_redirection() {
+                    response
+                        .headers_mut()
+                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                }
+                if let Some(value) = &self.vary_value {
+                    response.headers_mut().insert(VARY, value.clone());
+                }
+            } else {
                 self.apply_representation(response.headers_mut(), status, validator)?;
-            } else if let Some(value) = &self.vary_value {
-                response.headers_mut().insert(VARY, value.clone());
             }
             if matches!(self.cache.visibility, Visibility::Public)
                 && response.headers().contains_key(SET_COOKIE)
